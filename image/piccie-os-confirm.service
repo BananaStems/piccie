@@ -1,0 +1,11 @@
+[Unit]
+Description=Keep a newly installed Piccie system if it works, else go back
+After=piccie-engine.service boot-firmware.mount data.mount
+
+[Service]
+# exec: waiting here for the touchscreen page must not hold up the screen itself.
+Type=exec
+ExecStart=/usr/local/sbin/piccie-os-update confirm
+
+[Install]
+WantedBy=multi-user.target

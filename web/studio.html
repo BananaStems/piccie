@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
   <meta name="description" content="Design a Piccie photo strip footer on your phone" />
   <meta name="theme-color" content="#fffdf9" />
   <title>Piccie Template Studio</title>
@@ -11,7 +11,7 @@
 <body>
   <header class="studio-header">
     <button class="studio-name" id="studio-name" type="button" aria-label="Rename template">
-      <span id="studio-name-display" class="is-placeholder">Untitled template</span>
+      <span id="studio-name-display" class="is-placeholder">Untitled</span>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4Z"/></svg>
     </button>
     <div class="studio-actions">
@@ -42,6 +42,9 @@
             <div class="overlay-guide"><span>Images can reach up to here</span></div>
             <div class="footer-guide"><span>Footer</span></div>
             <div id="studio-layers"></div>
+            <div class="studio-selection" id="studio-selection" hidden>
+              <span class="layer-resize-handle" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 5h5v5M10 19H5v-5M19 5l-6 6M5 19l6-6"/></svg></span>
+            </div>
             <div class="snap-guide" id="snap-guide" aria-hidden="true"></div>
           </div>
         </div>

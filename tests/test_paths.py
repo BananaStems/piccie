@@ -9,7 +9,6 @@ from engine.paths import (
     r2_named_session_target,
     r2_named_strip_key,
     r2_named_strip_stem,
-    r2_session_target,
     slugify,
 )
 
@@ -28,7 +27,6 @@ def test_private_event_keys():
         f"events/{event}/sessions/{session}/index.html"
     )
     assert r2_event_archive_key(event) == f"events/{event}/download-all.zip"
-    assert r2_session_target(event, session) == f"event-session:{event}:{session}"
     assert r2_event_gallery_key(event, token).startswith(f"events/{event}/shares/")
     assert r2_event_gallery_key(event, token).endswith(".html")
     assert token not in r2_event_gallery_key(event, token)

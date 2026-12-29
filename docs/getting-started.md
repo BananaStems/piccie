@@ -32,7 +32,8 @@ Want to build the image yourself instead? See [Advanced](advanced.md#build-the-i
 3. For **Operating system**, scroll down, choose **Use custom**, and pick the
    file you downloaded.
 4. For **Storage**, choose your microSD card. Check it carefully: everything on
-   it will be erased.
+   it will be erased. If it already runs a booth, use another card and
+   [move your events and photos](advanced.md#move-to-a-new-card).
 5. Select **Next**. When Imager offers to customise the operating system,
    choose **No**. Piccie asks for Wi-Fi on its own screen.
 6. Wait until Imager says the card is verified, then remove it.
@@ -64,7 +65,7 @@ The booth now shows a QR code, a web address such as
 4. **Operator PIN.** Choose four digits. You'll need them to leave guest mode
    and to change settings.
 5. **SSH public key** (optional). Only needed if you want to update the booth
-   from a computer. See [Advanced](advanced.md#update-over-wi-fi).
+   from a computer. See [Advanced](advanced.md#send-your-own-code-over-wi-fi).
 6. Select **Finish setup**. The booth runs a last check and opens its main
    menu.
 

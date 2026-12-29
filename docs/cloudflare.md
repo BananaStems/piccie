@@ -80,7 +80,7 @@ Everything is organised by event, so it's easy to browse in the Cloudflare
 dashboard. An event called "Sarah & James" on 14 June 2026 looks like this:
 
 ```text
-sarah-james-2026-06-14/
+sarah-james-2026-06-14-1a2b3c4d/
 ├── strips/
 │   ├── sarah-james-strip-00001.jpg
 │   └── sarah-james-strip-00002.jpg
@@ -94,5 +94,5 @@ sarah-james-2026-06-14/
 - `strips/` holds the finished strips; `photos/` holds the three original
   photos behind each one.
 - Strip numbers start at `00001` and are never reused, even after a deletion.
-- If two events would get the same folder name, Piccie adds `-2`, `-3` and so
-  on.
+- The last eight characters belong to that event alone, so two events never
+  share a folder. Events made with an older version keep their folder name.

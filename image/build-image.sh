@@ -62,6 +62,12 @@ if [[ "$(git -C "${PI_GEN_DIR}" rev-parse HEAD)" != "${PI_GEN_COMMIT}" ]]; then
   git -C "${PI_GEN_DIR}" checkout --detach "${PI_GEN_COMMIT}"
 fi
 
+# A booth flashed without the public release key could never install an update.
+[[ -s "${REPO_ROOT}/image/files/release-signers" ]] || {
+  echo "image/files/release-signers is missing. See \"Release key\" in CONTRIBUTING.md." >&2
+  exit 1
+}
+
 echo "Syncing Piccie source into pi-gen workspace..."
 rm -rf "${PI_GEN_DIR}/piccie-src"
 install -d "${PI_GEN_DIR}/piccie-src/config"
@@ -104,7 +110,7 @@ printf '%s\n' "${REV}" > "${PI_GEN_DIR}/piccie-src/BUILD"
 install -m 644 "${REPO_ROOT}/config/local.example.json" \
   "${PI_GEN_DIR}/piccie-src/config/local.example.json"
 
-echo "Applying Piccie pi-gen overrides (boot config + 3-partition layout)..."
+echo "Applying Piccie pi-gen overrides (boot config + partition layout)..."
 cp "${REPO_ROOT}/image/pigen/cmdline.txt" "${PI_GEN_DIR}/stage1/00-boot-files/files/cmdline.txt"
 cp "${REPO_ROOT}/image/pigen/config.txt"  "${PI_GEN_DIR}/stage1/00-boot-files/files/config.txt"
 cp "${REPO_ROOT}/image/pigen/fstab"       "${PI_GEN_DIR}/stage1/01-sys-tweaks/files/fstab"
@@ -135,8 +141,6 @@ echo "Installing custom pi-gen stage..."
 rm -rf "${PI_GEN_DIR}/stage2-piccie"
 cp -a "${REPO_ROOT}/image/pi-gen/stage2-piccie" "${PI_GEN_DIR}/stage2-piccie"
 chmod +x "${PI_GEN_DIR}/stage2-piccie/01-piccie/00-run.sh"
-touch "${PI_GEN_DIR}/stage2-piccie/EXPORT_IMAGE"
-install -d "${PI_GEN_DIR}/stage2-piccie/files/lightdm"
 
 cp "${REPO_ROOT}/image/pi-gen/config.template" "${PI_GEN_DIR}/config"
 

@@ -1,32 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-URL="${PICCIE_KIOSK_URL:-http://localhost:8080}"
-case "${URL}" in
-  *\?*) APP_URL="${URL}&kiosk" ;;
-  *) APP_URL="${URL}?kiosk" ;;
-esac
 CHROMIUM="$(command -v chromium-browser || command -v chromium || true)"
 
 if [[ -z "${CHROMIUM}" ]]; then
   echo "Chromium not found" >&2
-  exit 1
-fi
-
-# Wait for the engine before opening the kiosk UI. If it never answers, exit
-# non-zero so the openbox autostart relaunch loop retries — otherwise Chromium
-# opens straight onto a connection-error page and parks there forever (an --app
-# window never navigates away), leaving a dead screen until a power cycle.
-ENGINE_UP=false
-for _ in $(seq 1 60); do
-  if curl -sf "${URL}/api/status" >/dev/null 2>&1; then
-    ENGINE_UP=true
-    break
-  fi
-  sleep 1
-done
-if [[ "${ENGINE_UP}" != "true" ]]; then
-  echo "engine did not come up within 60s; exiting so autostart relaunches" >&2
   exit 1
 fi
 
@@ -43,7 +21,7 @@ COMMON_FLAGS=(
   --ozone-platform=x11
   --start-maximized
   --kiosk
-  "--app=${APP_URL}"
+  "--app=http://localhost:8080?kiosk"
 )
 
 # Dedicated profile dir; clear stale single-instance locks left by an unclean

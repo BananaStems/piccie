@@ -36,7 +36,23 @@ export async function waitForRestartCycle({
       throw new Error("Piccie did not come back online after restarting.");
     }
   }
-  throw new Error("Piccie did not begin restarting. The performance setting was not applied.");
+  throw new Error("Piccie did not begin restarting. Nothing was changed.");
+}
+
+async function showRestart(app, api, render, escapeHtml) {
+  app.innerHTML = `<div class="screen centered restart-screen"><div class="spinner"></div><h2>Restarting Piccie</h2><p>This can take a minute.</p></div>`;
+  try {
+    await waitForRestartCycle({ checkStatus: () => api.status() });
+    location.reload();
+  } catch (error) {
+    app.innerHTML = `
+      <div class="screen centered restart-screen">
+        <h2>Restart unsuccessful</h2>
+        <p class="error-text">${escapeHtml(error.message)}</p>
+        <button class="btn btn-primary" id="restart-return" type="button">Return to settings</button>
+      </div>`;
+    document.getElementById("restart-return").onclick = () => render();
+  }
 }
 
 function titleCaseOption(value) {
@@ -88,6 +104,27 @@ function lookCards(selected) {
     <button class="look-card${name === selected ? " active" : ""}" type="button" data-look="${name}" aria-pressed="${name === selected}">${label}</button>`).join("")}</div>`;
 }
 
+// What the update panel says and offers for each step of an update.
+export function updatePanelState(update) {
+  const version = `Piccie v${update.version || update.latest}`;
+  switch (update.phase) {
+    case "downloading":
+      return { text: `Downloading ${version}. You can leave this page. Keep the booth plugged in.`, progress: update.progress };
+    case "checking":
+      return { text: `Checking ${version}. Keep the booth plugged in.`, progress: update.progress };
+    case "ready":
+      return { text: `${version} is downloaded. Restart the booth to start using it.`, action: "restart", label: "Restart now" };
+    case "restarting":
+      return { text: "Restarting. The booth checks the new version for a few minutes and goes back by itself if anything is wrong." };
+    default: {
+      const text = update.error || update.message;
+      if (!update.available) return { text: text || "Piccie is up to date.", action: "check", label: "Check for updates" };
+      const offer = `Piccie v${update.latest} is available (${update.size_mb} MB).`;
+      return { text: text ? `${text} ${offer}` : offer, action: "start", label: "Install update" };
+    }
+  }
+}
+
 function startPreview() {
   const canvas = document.getElementById("settings-preview");
   if (!canvas?.getContext) return;
@@ -137,7 +174,6 @@ export async function renderSettingsScreen({ app, state, render, api, escapeHtml
   const queueUpdate = (key, value) => {
     lastInteraction = Date.now();
     pendingPatch[key] = value;
-    if (state.cameraSettings) state.cameraSettings[key] = value;
     clearTimeout(settingsTimer);
     settingsTimer = setTimeout(async () => {
       const patch = pendingPatch;
@@ -177,7 +213,6 @@ export async function renderSettingsScreen({ app, state, render, api, escapeHtml
 
   const settings = data.settings;
   const options = data.options || {};
-  state.cameraSettings = settings;
   const cameraAvailable = data.camera_available !== false;
   const performanceDevices = performance.devices || [];
   const selectedDevice = performance.selected_device || "pi4";
@@ -236,6 +271,11 @@ export async function renderSettingsScreen({ app, state, render, api, escapeHtml
   const versionPanel = `<div class="version-panel">
     <div class="version-release"><span>Piccie</span><strong>v${appVersion}</strong></div>
     <span class="version-build">Build ${buildId}</span>
+  </div>
+  <div class="access-form hidden" id="update-panel">
+    <p class="access-description" id="update-text" role="status"></p>
+    <div class="share-progress update-progress" id="update-progress" role="progressbar" aria-labelledby="update-text" aria-valuemin="0" aria-valuemax="100"><div></div></div>
+    <button class="btn btn-secondary" id="update-action" type="button"></button>
   </div>`;
   const groups = [
     group("Photo", [
@@ -281,11 +321,10 @@ export async function renderSettingsScreen({ app, state, render, api, escapeHtml
   };
   document.getElementById("settings-reset").onclick = async () => {
     try {
-      const result = await api.resetCameraSettings();
-      state.cameraSettings = result.settings;
+      await api.resetCameraSettings();
       renderSettingsScreen({ app, state, render, api, escapeHtml, showConfirm });
     } catch (error) {
-      alert(error.message);
+      showConfirm({ title: "Could not reset the camera", message: error.message, confirmLabel: "OK", cancelLabel: null });
     }
   };
 
@@ -396,6 +435,46 @@ export async function renderSettingsScreen({ app, state, render, api, escapeHtml
     document.getElementById("booth-frame").appendChild(overlay);
   });
 
+  const updatePanel = document.getElementById("update-panel");
+  const showUpdate = async (check = false) => {
+    const update = await api.getSystemUpdate(check).catch((error) => ({ supported: true, error: error.message }));
+    if (!updatePanel.isConnected) return;
+    // Only an installed booth can update itself, not a computer running Piccie.
+    updatePanel.classList.toggle("hidden", !update.supported);
+    if (!update.supported) return;
+    const { text, progress, action, label } = updatePanelState(update);
+    document.getElementById("update-text").textContent = text;
+    const bar = document.getElementById("update-progress");
+    bar.classList.toggle("hidden", progress === undefined);
+    bar.setAttribute("aria-valuenow", progress || 0);
+    bar.firstElementChild.style.transform = `scaleX(${(progress || 0) / 100})`;
+    const button = document.getElementById("update-action");
+    button.classList.toggle("hidden", !action);
+    button.disabled = false;
+    button.textContent = label || "";
+    button.onclick = async () => {
+      if (action === "start" && !(await showConfirm({
+        title: `Install Piccie v${update.latest}?`,
+        message: "The booth downloads the update and restarts by itself, unless an event is open then. Allow about 20 minutes and keep it plugged in. Photos, events and settings stay.",
+        confirmLabel: "Install update",
+      }))) return;
+      button.disabled = true;
+      if (action !== "check") {
+        try {
+          await api.runSystemUpdate(action);
+        } catch (error) {
+          document.getElementById("update-text").textContent = error.message;
+          button.disabled = false;
+          return;
+        }
+      }
+      if (action === "restart") showRestart(app, api, render, escapeHtml);
+      else showUpdate(action === "check");
+    };
+    if (!action) setTimeout(showUpdate, 3000);
+  };
+  showUpdate();
+
   const performanceElement = document.querySelector(".performance-panel");
   if (performanceElement) {
     const deviceSelect = document.getElementById("performance-device");
@@ -463,19 +542,7 @@ export async function renderSettingsScreen({ app, state, render, api, escapeHtml
           mode,
           warning_acknowledged: enabling && acknowledge.checked,
         });
-        app.innerHTML = `<div class="screen centered restart-screen"><div class="spinner"></div><h2>Restarting Piccie</h2><p>This can take a minute.</p></div>`;
-        try {
-          await waitForRestartCycle({ checkStatus: () => api.status() });
-          location.reload();
-        } catch (error) {
-          app.innerHTML = `
-            <div class="screen centered restart-screen">
-              <h2>Restart unsuccessful</h2>
-              <p class="error-text">${escapeHtml(error.message)}</p>
-              <button class="btn btn-primary" id="restart-return" type="button">Return to settings</button>
-            </div>`;
-          document.getElementById("restart-return").onclick = () => render();
-        }
+        await showRestart(app, api, render, escapeHtml);
       } catch (error) {
         status.textContent = error.message;
         status.classList.add("error-text");

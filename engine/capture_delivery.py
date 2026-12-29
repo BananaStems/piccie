@@ -105,7 +105,6 @@ class CaptureDelivery:
             return self._commit(session, event)
 
     def recover(self) -> None:
-        self.storage.prune_abandoned_sessions()
         self.storage.sweep_orphan_dirs()
         self.storage.reconcile_finalized_sessions()
 
@@ -142,27 +141,24 @@ class CaptureDelivery:
                 event.r2_folder,
                 r2_named_strip_stem(event.name, session.strip_number),
             ),
-            "upload_status": session.upload_status,
         }
 
     def _commit(self, session: Session, event: Event) -> Session:
         self.storage.mark_session_finalized(session.id)
         refreshed = self.storage.get_session(session.id) or session
-        meta = self._repair_meta(refreshed, event)
+        self._repair_meta(refreshed, event)
         if refreshed.upload_status != "complete":
             self.uploads.enqueue_best_effort(
                 UploadJob(
                     session_id=refreshed.id,
                     event_id=event.id,
                     session_dir=Path(refreshed.local_path),
-                    cloud_target=meta["r2_target"],
                 )
             )
         return refreshed
 
-    def _repair_meta(self, session: Session, event: Event) -> dict:
+    def _repair_meta(self, session: Session, event: Event) -> None:
         patch = self._meta(session, event)
         current = self.storage.get_session_meta(session)
         if any(current.get(key) != value for key, value in patch.items()):
-            return self.storage.merge_session_meta(session, patch)
-        return current
+            self.storage.merge_session_meta(session, patch)

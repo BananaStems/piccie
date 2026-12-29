@@ -44,6 +44,12 @@ install -m 644 "${INSTALL_DIR}/image/piccie-poweroff.service" /etc/systemd/syste
 install -m 644 "${INSTALL_DIR}/image/piccie-poweroff.timer" /etc/systemd/system/
 install -m 440 "${INSTALL_DIR}/image/files/piccie-shutdown-sudoers" /etc/sudoers.d/piccie-shutdown
 visudo -cf /etc/sudoers.d/piccie-shutdown >/dev/null
+install -m 755 "${INSTALL_DIR}/image/piccie-os-update" /usr/local/sbin/piccie-os-update
+install -m 644 "${INSTALL_DIR}/image/piccie-os-update.service" /etc/systemd/system/
+install -m 644 "${INSTALL_DIR}/image/piccie-os-confirm.service" /etc/systemd/system/
+install -m 440 "${INSTALL_DIR}/image/files/piccie-os-update-sudoers" /etc/sudoers.d/piccie-os-update
+visudo -cf /etc/sudoers.d/piccie-os-update >/dev/null
+install -D -m 644 "${INSTALL_DIR}/image/files/release-signers" /etc/piccie/release-signers
 install -m 644 "${INSTALL_DIR}/image/piccie-bootdiag.service" /etc/systemd/system/
 install -m 755 "${INSTALL_DIR}/image/bootdiag.sh" /usr/local/bin/piccie-bootdiag
 
@@ -61,9 +67,9 @@ if id pi &>/dev/null; then
   usermod -aG video,netdev pi 2>/dev/null || true
 fi
 
-# SSH: key-only. The default OS password on venue WiFi is a root-access hole
-# (RPi ships NOPASSWD sudo), and after lockdown `passwd` cannot persist. Disable
-# password auth; the operator's key is provisioned to /data/ssh/authorized_keys.
+# SSH: key-only. pi's password is random and nobody knows it (config.template), so
+# pi has no sudo beyond the helpers above. The operator's key is provisioned to
+# /data/ssh/authorized_keys.
 install -d /etc/ssh/sshd_config.d
 install -m 644 "${INSTALL_DIR}/image/files/sshd-piccie.conf" /etc/ssh/sshd_config.d/10-piccie.conf
 install -d /etc/systemd/system/ssh.service.d
@@ -114,8 +120,8 @@ fi
 systemctl mask cloud-init.service cloud-init-local.service cloud-init-main.service \
   cloud-init-network.service cloud-config.service cloud-final.service 2>/dev/null || true
 # Root is mounted ro by the kernel and enforced by piccie-lockdown. Disable the
-# distro-owned remount/root-growth paths: Piccie deliberately keeps p2 fixed and
-# owns growth of the final p3 data partition.
+# distro-owned remount/root-growth paths: Piccie deliberately keeps the system
+# slots fixed and owns growth of the final p4 data partition.
 systemctl mask systemd-remount-fs.service systemd-growfs-root.service rpi-resize.service
 # The booth never updates packages in place and root is read-only, so these
 # periodic jobs either fail daily (logrotate, dpkg-db-backup) or wake mid-event
@@ -129,6 +135,10 @@ systemctl mask bluetooth.service udisks2.service
 systemctl daemon-reload
 systemctl enable piccie-grow-data piccie-firstboot-datapart \
   piccie-lockdown data-fallback piccie-engine \
-  piccie-bootdiag
+  piccie-os-confirm piccie-bootdiag
+
+# The booth runs this copy straight from read-only root, where Python cannot
+# save its compiled files later.
+"${INSTALL_DIR}/venv/bin/python" -m compileall -q "${INSTALL_DIR}/engine"
 
 echo "Piccie appliance setup complete."

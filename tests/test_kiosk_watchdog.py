@@ -37,3 +37,34 @@ def test_watchdog_does_not_restart_during_startup_grace(monkeypatch):
     )
 
     watchdog._check()
+
+
+def test_watchdog_restarts_a_page_that_went_silent_only_once(monkeypatch):
+    calls = []
+    clock = [1000.0]
+    monkeypatch.setenv("PICCIE_KIOSK_WATCHDOG", "0")
+    monkeypatch.setattr(kiosk_watchdog.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(
+        kiosk_watchdog.subprocess,
+        "run",
+        lambda command, **_kwargs: calls.append(command) or SimpleNamespace(returncode=0),
+    )
+    watchdog = kiosk_watchdog.KioskWatchdog()
+    watchdog.beat()
+
+    clock[0] += 44
+    watchdog._check()
+    assert calls == []
+
+    clock[0] += 2
+    watchdog._check()
+    assert len(calls) == 1
+
+    # The new page beats once and dies too: wait out the gap before trying again.
+    watchdog.beat()
+    clock[0] += 50
+    watchdog._check()
+    assert len(calls) == 1
+    clock[0] += 10
+    watchdog._check()
+    assert len(calls) == 2

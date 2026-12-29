@@ -33,16 +33,16 @@ fi
 
 if [[ -e "${TIMESYNC}" ]] ||
    [[ "$("${TIMEDATECTL}" show --property=NTPSynchronized --value 2>/dev/null || true)" == "yes" ]]; then
-  "${DATE}" -u +%s >"${STATE}"
   touch "${MARKER}"
   exit 0
 fi
 
-headers="$("${CURL}" -fsSI --max-time 8 https://www.cloudflare.com/)"
+# -k: with a wrong clock a good certificate looks expired or not yet valid. This
+# trusts the network no more than NTP, which is not authenticated either.
+headers="$("${CURL}" -kfsSI --max-time 8 https://www.cloudflare.com/)"
 remote_date="$(printf '%s\n' "${headers}" | awk 'tolower($1) == "date:" {$1=""; sub(/^ /, ""); sub(/\r$/, ""); value=$0} END {print value}')"
-[[ -n "${remote_date}" ]] || { echo "trusted HTTPS response had no Date header" >&2; exit 1; }
+[[ -n "${remote_date}" ]] || { echo "HTTPS response had no Date header" >&2; exit 1; }
 remote_epoch="$("${DATE}" -u -d "${remote_date}" +%s)"
-[[ "${remote_epoch}" -ge 1704067200 ]] || { echo "trusted HTTPS time was implausible" >&2; exit 1; }
+[[ "${remote_epoch}" -ge 1704067200 ]] || { echo "HTTPS time was implausible" >&2; exit 1; }
 "${DATE}" -u -s "@${remote_epoch}" >/dev/null
-printf '%s\n' "${remote_epoch}" >"${STATE}"
 touch "${MARKER}"

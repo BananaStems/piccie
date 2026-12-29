@@ -14,8 +14,11 @@ from engine.r2 import R2Uploader
 from engine.ssh_access import set_authorized_key
 
 
-def _r2_probe(config: R2Config) -> None:
-    """Upload and download a real strip through a signed private R2 URL."""
+def _r2_probe(config: R2Config) -> Exception | None:
+    """Upload and download a real strip through a signed private R2 URL.
+
+    Returns the error when only the test files could not be deleted again.
+    """
     # Check once before entering the cleanup block. If NTP is not ready there
     # cannot be probe objects to remove, and a second 30s wait would only delay
     # the actionable onboarding error.
@@ -23,6 +26,7 @@ def _r2_probe(config: R2Config) -> None:
     uploader = R2Uploader(config)
     event_id = str(uuid.uuid4())
     session_id = str(uuid.uuid4())
+    cleanup_error = None
     try:
         with tempfile.TemporaryDirectory(prefix="piccie-r2-probe-") as directory:
             session_dir = Path(directory)
@@ -38,11 +42,13 @@ def _r2_probe(config: R2Config) -> None:
         try:
             uploader.delete_target(f"event:{event_id}")
         except Exception as exc:  # noqa: BLE001 - never hide the primary probe result
+            cleanup_error = exc
             import logging
 
             logging.getLogger(__name__).warning(
                 "Could not clean up R2 readiness event %s: %s", event_id, exc
             )
+    return cleanup_error
 
 
 def provision_booth(

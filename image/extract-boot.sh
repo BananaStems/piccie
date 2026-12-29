@@ -72,14 +72,6 @@ if [[ ! -f "${OUT_DIR}/kernel8.img" ]]; then
   exit 1
 fi
 
-# Prefer Pi 4 DTB when emulating raspi4b; fall back to Pi 3.
-if [[ ! -f "${OUT_DIR}/bcm2711-rpi-4-b.dtb" ]]; then
-  for candidate in bcm2711-rpi-4-b.dtb bcm2710-rpi-3-b-plus.dtb bcm2710-rpi-3-b.dtb; do
-    if [[ -f "${MOUNT_DIR}/${candidate}" ]]; then
-      cp "${MOUNT_DIR}/${candidate}" "${OUT_DIR}/"
-    fi
-  done
-fi
 if [[ ! -f "${OUT_DIR}/bcm2711-rpi-4-b.dtb" && ! -f "${OUT_DIR}/bcm2710-rpi-3-b-plus.dtb" ]]; then
   echo "No supported device tree blob found in boot partition" >&2
   exit 1

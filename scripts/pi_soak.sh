@@ -20,9 +20,9 @@ MIN_PREVIEW_FPS="${MIN_PREVIEW_FPS:-5}"
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 START_EPOCH="$(date +%s)"
 LOG_FILE="${LOG_FILE:-/tmp/piccie-soak-$(date +%Y%m%d-%H%M%S).log}"
-SOAK_UPLOAD_ARGS=()
+SOAK_ARGS=(--base "${BASE_URL}")
 if [[ "${SKIP_UPLOAD_CHECK}" == "1" ]]; then
-  SOAK_UPLOAD_ARGS+=(--skip-upload-check)
+  SOAK_ARGS+=(--skip-upload-check)
 fi
 
 exec > >(tee -a "${LOG_FILE}") 2>&1
@@ -78,7 +78,8 @@ WIFI_DEVICE="$(nmcli -t -f DEVICE,TYPE,STATE device | awk -F: '$2=="wifi" && $3=
 [[ -n "${WIFI_DEVICE}" ]] || { echo "No active Wi-Fi device" >&2; false; }
 WIFI_CONNECTION="$(nmcli -g GENERAL.CONNECTION device show "${WIFI_DEVICE}")"
 WIFI_UUID="$(nmcli -g connection.uuid connection show "${WIFI_CONNECTION}")"
-WIFI_KEYFILE="$(grep -l -m1 "^uuid=${WIFI_UUID}$" /data/system-connections/*.nmconnection 2>/dev/null | head -1 || true)"
+# Ask NetworkManager: only root may read the folder itself.
+WIFI_KEYFILE="$(nmcli -g UUID,FILENAME connection show | awk -F: -v uuid="${WIFI_UUID}" '$1==uuid {print $2}')"
 [[ "${WIFI_KEYFILE}" == /data/system-connections/* ]] || {
   echo "Wi-Fi profile is not persisted on /data: ${WIFI_KEYFILE:-missing}" >&2
   false
@@ -122,13 +123,11 @@ while (( DEADLINE > 0 || round <= ROUNDS )); do
   [[ "${KIOSK_HEARTBEAT_AGE}" != "None" ]] \
     && awk "BEGIN { exit !(${KIOSK_HEARTBEAT_AGE} < 15) }" \
     || { echo "Kiosk page heartbeat is missing or stale" >&2; false; }
-  python3 "${REPO_DIR}/scripts/soak_test.py" \
-    --base "${BASE_URL}" \
+  python3 "${REPO_DIR}/scripts/soak_test.py" "${SOAK_ARGS[@]}" \
     --sessions "${SESSIONS_PER_ROUND}" \
     --pause-seconds "${PAUSE_SECONDS}" \
     --min-disk-free-mb "${MIN_DISK_FREE_MB}" \
-    --max-upload-backlog "${MAX_UPLOAD_BACKLOG}" \
-    "${SOAK_UPLOAD_ARGS[@]}"
+    --max-upload-backlog "${MAX_UPLOAD_BACKLOG}"
 
   ENGINE_MEMORY_MB="$(service_memory_mb piccie-engine)"
   KIOSK_MEMORY_MB="$(kiosk_memory_mb)"

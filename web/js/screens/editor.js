@@ -230,8 +230,8 @@ export function renderEditorScreen({ app, state, render, escapeHtml, promptText,
     }
   };
 
-  document.getElementById("clear-photos")?.addEventListener("click", async () => {
-    const { name, photo_count: photoCount, id } = state.editingEvent;
+  document.getElementById("clear-photos")?.addEventListener("click", async ({ currentTarget: button }) => {
+    const { name, photo_count: photoCount, id } = event;
     if (!photoCount) return;
     const confirmed = await showConfirm({
       title: "Clear photos?",
@@ -242,9 +242,12 @@ export function renderEditorScreen({ app, state, render, escapeHtml, promptText,
     if (!confirmed) return;
     try {
       await api.clearEventPhotos(id);
-      state.editingEvent = await api.getEvent(id);
+      // Redrawing the form would throw away edits that are not saved yet.
+      event.photo_count = 0;
+      button.disabled = true;
+      button.textContent = "Clear photos (0)";
       state.events = await api.listEvents();
-      render();
+      if (state.view === "admin") render(); // Back was tapped meanwhile: refresh the strip count
     } catch (error) {
       document.getElementById("edit-ev-err").textContent = error.message;
     }

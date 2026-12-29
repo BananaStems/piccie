@@ -1,22 +1,45 @@
 #!/usr/bin/env bash
-# Run before every engine start. If piccie-update left its rollback note and is
-# no longer running, power was cut (or the updater died) before the new release
-# proved healthy: point `current` back at the release that worked.
+# Run before every engine start, to point /data/app/current at the right code.
+#
+# If piccie-update left its rollback note and is no longer running, power was cut
+# (or the updater died) before the new release proved healthy: go back to the
+# release that worked. If a different system image is running than last time
+# (piccie-os-update, in either direction), switch to the code that belongs to it.
 set -uo pipefail
 
 APP_DIR=/data/app
+IMAGE_DIR=/opt/piccie
 UPDATING=/dev/shm/piccie-update
 if [[ "${BASH_SOURCE[0]}" != "/usr/local/sbin/piccie-restore-release" ]]; then
   # Test seams (image/test-update.sh); the installed helper ignores them.
   APP_DIR="${PICCIE_UPDATE_APP_DIR:-${APP_DIR}}"
   UPDATING="${PICCIE_UPDATE_FLAG:-${UPDATING}}"
+  IMAGE_DIR="${PICCIE_UPDATE_IMAGE_DIR:-${IMAGE_DIR}}"
 fi
 NOTE="${APP_DIR}/rollback"
 
-[[ -s "${NOTE}" && ! -e "${UPDATING}" ]] || exit 0
-PREVIOUS="$(<"${NOTE}")"
-if [[ -d "${PREVIOUS}" ]]; then
-  ln -sfn -- "${PREVIOUS}" "${APP_DIR}/current"
-  echo "piccie-restore-release: update was never confirmed healthy; restored ${PREVIOUS}"
+CURRENT="${APP_DIR}/current"
+IMAGE_NOTE="${APP_DIR}/image-build"
+
+if [[ -s "${NOTE}" && ! -e "${UPDATING}" ]]; then
+  PREVIOUS="$(<"${NOTE}")"
+  if [[ -d "${PREVIOUS}" ]]; then
+    ln -sfn -- "${PREVIOUS}" "${CURRENT}"
+    echo "piccie-restore-release: update was never confirmed healthy; restored ${PREVIOUS}"
+  fi
+  rm -f -- "${NOTE}"
 fi
-rm -f -- "${NOTE}"
+
+BUILD="$(<"${IMAGE_DIR}/BUILD")"
+LAST_BUILD="$(cat -- "${IMAGE_NOTE}" 2>/dev/null)"
+if [[ "${BUILD}" != "${LAST_BUILD}" || ! -d "${CURRENT}" ]]; then
+  # Remember what the other system ran, so going back to it restores that too.
+  if [[ -n "${LAST_BUILD}" && -d "${CURRENT}" ]]; then
+    ln -sfn -- "$(readlink -f "${CURRENT}")" "${APP_DIR}/code-for-${LAST_BUILD}"
+  fi
+  CODE="$(readlink -f "${APP_DIR}/code-for-${BUILD}")"
+  [[ -d "${CODE}" ]] || CODE="${IMAGE_DIR}"
+  ln -sfn -- "${CODE}" "${CURRENT}"
+  printf '%s\n' "${BUILD}" >"${IMAGE_NOTE}"
+  echo "piccie-restore-release: system image ${BUILD} runs ${CODE}"
+fi

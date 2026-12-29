@@ -19,7 +19,11 @@ export function renderAdminScreen({
   const dataWarning = state.status?.data_degraded
     ? `<p class="admin-disk-warning admin-data-warning">Storage fault. Photos and events will be lost after power-off. Check /data.</p>`
     : "";
-  const diskWarning = state.status?.disk_low
+  const repairedWarning = state.status?.event_list_repaired
+    ? `<p class="admin-disk-warning">The event list was damaged and has been repaired. Some events or strips may be missing. Their photos are still on the card.</p>`
+    : "";
+  // In a storage fault the disk is a small RAM disk; deleting events would not help.
+  const diskWarning = state.status?.disk_low && !state.status.data_degraded
     ? `<p class="admin-disk-warning">Storage low (${state.status.disk_free_mb} MB free). Delete old events to keep shooting.</p>`
     : "";
   const cloudWarning = state.status?.r2_reachable === false
@@ -33,6 +37,7 @@ export function renderAdminScreen({
   app.innerHTML = `
     <div class="screen admin-page admin-screen has-bottom-bar">
       ${dataWarning}
+      ${repairedWarning}
       ${diskWarning}
       ${cloudWarning}
       ${uploadWarning}
@@ -84,7 +89,12 @@ export function renderAdminScreen({
     state.view = "settings";
     render();
   });
-  document.getElementById("templates-btn")?.addEventListener("click", () => {
+  // A phone can save a template at any time, so the list is read again when it is needed.
+  const refreshTemplates = async () => {
+    state.templates = await api.listTemplates().catch(() => state.templates);
+  };
+  document.getElementById("templates-btn")?.addEventListener("click", async () => {
+    await refreshTemplates();
     state.view = "templates";
     render();
   });
@@ -104,7 +114,7 @@ export function renderAdminScreen({
       render();
     } catch (error) {
       button.disabled = false;
-      alert(error.message);
+      showConfirm({ title: "Could not shut down", message: error.message, confirmLabel: "OK", cancelLabel: null });
     }
   });
   document.getElementById("new-event-btn")?.addEventListener("click", async () => {
@@ -121,6 +131,7 @@ export function renderAdminScreen({
       template_id: "",
       photo_count: 0,
     };
+    await refreshTemplates();
     state.templateIndex = defaultTemplateIndex();
     state.view = "edit-event";
     render();
@@ -128,9 +139,12 @@ export function renderAdminScreen({
 
   app.querySelectorAll(".event-action").forEach((button) => {
     button.addEventListener("click", async () => {
+      const launching = button.dataset.action === "launch";
+      const checking = launching ? showLaunchCheck() : null;
       try {
         const event = await api.getEvent(button.dataset.id);
         if (button.dataset.action === "edit") {
+          await refreshTemplates();
           state.editingEvent = event;
           state.templateIndex = templateIndexForId(event.template_id);
           state.view = "edit-event";
@@ -146,16 +160,35 @@ export function renderAdminScreen({
         }
         render();
       } catch (error) {
-        alert(error.message);
+        showConfirm({
+          title: launching ? "Could not launch" : "Could not open the event",
+          message: error.message,
+          confirmLabel: "OK",
+          cancelLabel: null,
+        });
+      } finally {
+        checking?.remove();
       }
     });
   });
 }
 
+// Covers the menu, which can redraw itself during the check, so nothing else can be tapped.
+function showLaunchCheck() {
+  const overlay = document.createElement("div");
+  overlay.className = "confirm-overlay";
+  overlay.innerHTML = `<section class="confirm-panel" role="status">
+    <h2 class="confirm-title">Checking the booth…</h2>
+    <p class="confirm-message">Taking a test photo and testing guest downloads. This can take a few minutes on slow Wi-Fi.</p>
+  </section>`;
+  document.getElementById("booth-frame").appendChild(overlay);
+  return overlay;
+}
+
 function galleryQrMarkup(session, escapeHtml) {
   if (session?.r2_strip_url) {
-    const qrUrl = session.guest_qr_url || session.r2_strip_url;
-    return `<img class="qr-code" src="/api/qr?data=${encodeURIComponent(qrUrl)}" alt="QR code to download this photo strip" /><p>Scan to download</p>`;
+    if (!session.guest_qr_url) return `<p class="subtitle">Link expired. Use Download all event strips.</p>`;
+    return `<img class="qr-code" src="/api/qr?data=${encodeURIComponent(session.guest_qr_url)}" alt="QR code to download this photo strip" /><p>Scan to download</p>`;
   }
   if (session?.upload_status === "failed" || session?.upload_status === "corrupt") {
     return `<p class="error-text">Upload failed</p><p class="subtitle">${escapeHtml(session.upload_error || "Piccie will retry automatically.")}</p>`;
@@ -226,7 +259,7 @@ export function renderGalleryScreen({ app, state, render, api, escapeHtml, showC
       if (stored) stored.share_url = share.url;
       showEventShare(share.url);
     } catch (error) {
-      showShareError(error.message);
+      showConfirm({ title: "Could not prepare download", message: error.message, confirmLabel: "OK", cancelLabel: null });
     } finally {
       button.disabled = false;
       button.textContent = "Download all event strips";
@@ -280,25 +313,9 @@ export function renderGalleryScreen({ app, state, render, api, escapeHtml, showC
       } catch (error) {
         deleteButton.disabled = false;
         deleteButton.textContent = "Delete strip";
-        showGalleryError(error.message);
+        showConfirm({ title: "Could not delete strip", message: error.message, confirmLabel: "OK", cancelLabel: null });
       }
     };
-  }
-
-  function showGalleryError(message, title = "Could not delete strip") {
-    const overlay = document.createElement("div");
-    overlay.className = "confirm-overlay";
-    overlay.innerHTML = `<section class="confirm-panel" role="alertdialog" aria-modal="true">
-      <h2 class="confirm-title">${escapeHtml(title)}</h2>
-      <p class="confirm-message">${escapeHtml(message)}</p>
-      <div class="confirm-actions"><button class="btn" type="button">Done</button></div>
-    </section>`;
-    overlay.querySelector("button").onclick = () => overlay.remove();
-    document.getElementById("booth-frame").appendChild(overlay);
-  }
-
-  function showShareError(message) {
-    showGalleryError(message, "Could not prepare download");
   }
 
   // Packing and uploading a big event takes minutes; poll the booth so the bar keeps moving.

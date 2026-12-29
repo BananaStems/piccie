@@ -120,13 +120,16 @@ def test_linux_ssid_parser_handles_colons(monkeypatch):
     def fake_run(cmd):
         if cmd[3:5] == ["active,ssid", "dev"]:
             return "yes:Venue\\: Main\n"
-        return "Venue\\: Main:72\n"
+        return 'Venue\\: Main:72\n"The Barn":40\n'
 
     monkeypatch.setattr(wifi_mod, "_run", fake_run)
 
     networks = wifi_mod.list_networks()
     assert wifi_mod.current_ssid() == "Venue: Main"
-    assert networks == [wifi_mod.WifiNetwork(ssid="Venue: Main", connected=True, signal=72)]
+    assert networks == [
+        wifi_mod.WifiNetwork(ssid="Venue: Main", connected=True, signal=72),
+        wifi_mod.WifiNetwork(ssid='"The Barn"', connected=False, signal=40),
+    ]
 
 
 def test_pi_connection_status_ignores_saved_but_disconnected_network(monkeypatch):
@@ -146,6 +149,9 @@ def test_pi_connection_status_ignores_saved_but_disconnected_network(monkeypatch
 def test_pi_connection_status_reads_active_network(monkeypatch):
     monkeypatch.setattr("engine.camera.camera_mode", lambda: "picamera")
     monkeypatch.setattr(wifi_mod.platform, "system", lambda: "Linux")
-    monkeypatch.setattr(wifi_mod, "_run", lambda _cmd: "yes:Venue Wi-Fi\n")
+    calls = []
+    monkeypatch.setattr(wifi_mod, "_run", lambda cmd: calls.append(cmd) or "yes:Venue Wi-Fi\n")
 
     assert wifi_mod.current_ssid() == "Venue Wi-Fi"
+    # Status is polled all event long; a scan each time would slow uploads.
+    assert calls[0][-2:] == ["--rescan", "no"]

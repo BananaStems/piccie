@@ -137,6 +137,18 @@ test("performance restart reports when no restart begins", async () => {
   );
 });
 
+test("the update panel offers only what the booth can do right now", () => {
+  const panel = (update) => settings.updatePanelState({ latest: "1.2.0", size_mb: 1016, ...update });
+  assert.equal(panel({ phase: "idle", available: true }).action, "start");
+  assert.equal(panel({ phase: "idle", available: false }).action, "check");
+  assert.equal(panel({ phase: "ready", version: "1.2.0" }).action, "restart");
+  assert.equal(panel({ phase: "downloading", progress: 0 }).progress, 0);
+  for (const phase of ["downloading", "checking", "restarting"]) assert.equal(panel({ phase }).action, undefined);
+  const failed = panel({ phase: "failed", available: true, message: "It went back." });
+  assert.match(failed.text, /^It went back\. Piccie v1\.2\.0 is available/);
+  assert.equal(failed.action, "start");
+});
+
 test("settings preview is paced by fresh backend frames at the appliance rate", () => {
   assert.match(settingsSource, /setTimeout\(poll, 20\)/);
   assert.doesNotMatch(settingsSource, /setTimeout\(poll, 160\)/);
@@ -155,7 +167,7 @@ test("settings keep the PIN on the booth and open cloud and SSH settings on a ph
 });
 
 test("capture thumbnails use the selected filter and result QR stays compact", () => {
-  assert.match(appSource, /photoUrl\(state\.sessionId, i\)\}\?filtered=true&t=/);
+  assert.match(appSource, /photoUrl\(sessionId, i\)\}\?filtered=true&t=/);
   assert.match(cssSource, /\.qr-panel \.qr-code\s*\{[^}]*width:\s*200px;[^}]*height:\s*200px;/s);
   assert.match(appSource, /session\.guest_qr_url \|\| session\.r2_strip_url/);
   assert.match(appSource, /setInterval\(check, 1000\)/);

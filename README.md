@@ -70,7 +70,8 @@
   plug won't break the booth.
 - Optional short links on your own domain give smaller QR codes that never
   expire.
-- Updates install over Wi-Fi and roll back by themselves if anything fails.
+- New releases install from the booth's own settings and roll back by themselves
+  if anything fails.
 - An eight-hour soak test proves the booth before a real event.
 
 ## Build your own in five steps
@@ -94,7 +95,7 @@
 | [Running an event](docs/running-an-event.md) | Create events, launch guest mode, share the photos, shut down safely |
 | [Templates](docs/templates.md) | Design your own strips with Template Studio |
 | [Troubleshooting](docs/troubleshooting.md) | What each warning means and how to fix it |
-| [Advanced](docs/advanced.md) | Build the image yourself, update over SSH, run the soak test, develop locally |
+| [Advanced](docs/advanced.md) | Update the booth, build the image yourself, run the soak test, develop locally |
 | [Hardware](docs/hardware.md) | Parts list and printed parts |
 
 ## Project status

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import csv
-import os
 import platform
 import re
 import secrets
@@ -55,17 +54,12 @@ def _current_ssid_mac() -> str | None:
             ssid = match.group(1).strip()
             if ssid and ssid != "<redacted>":
                 return ssid
-    airport = "/System/Library/PrivateFrameworks/Apple80211.framework/Versions/Current/Resources/airport"
-    if os.path.exists(airport):
-        out = _run([airport, "-I"])
-        match = re.search(r"\sSSID:\s*(.+)", out)
-        if match:
-            return match.group(1).strip()
     return None
 
 
 def _current_ssid_linux() -> str | None:
-    out = _run(["nmcli", "-t", "-f", "active,ssid", "dev", "wifi"])
+    # The status poll runs this every few seconds: never start a radio scan here.
+    out = _run(["nmcli", "-t", "-f", "active,ssid", "dev", "wifi", "list", "--rescan", "no"])
     for line in out.splitlines():
         fields = _nmcli_fields(line)
         if len(fields) >= 2 and fields[0] == "yes":
@@ -75,38 +69,7 @@ def _current_ssid_linux() -> str | None:
 
 def _nmcli_fields(line: str) -> list[str]:
     """Split terse nmcli output without breaking escaped ':' in an SSID."""
-    return next(csv.reader([line], delimiter=":", escapechar="\\"))
-
-
-def _scan_ssids_mac() -> list[str]:
-    airport = "/System/Library/PrivateFrameworks/Apple80211.framework/Versions/Current/Resources/airport"
-    if not os.path.exists(airport):
-        current = _current_ssid_mac()
-        return [current] if current else []
-    out = _run([airport, "-s"])
-    ssids: list[str] = []
-    for line in out.splitlines()[1:]:
-        parts = line.split()
-        if len(parts) >= 2:
-            ssid = " ".join(parts[:-3]) if len(parts) > 3 else parts[0]
-            if ssid and ssid not in ssids:
-                ssids.append(ssid)
-    return ssids
-
-
-def _networks_mac(dev_mode: bool) -> list[WifiNetwork]:
-    current = _current_ssid_mac()
-    if dev_mode and current:
-        return [WifiNetwork(ssid=current, connected=True, signal=100)]
-    ssids = _scan_ssids_mac()
-    if not ssids and current:
-        ssids = [current]
-    networks: list[WifiNetwork] = []
-    for ssid in ssids:
-        networks.append(WifiNetwork(ssid=ssid, connected=ssid == current, signal=None))
-    if current and not any(n.connected for n in networks):
-        networks.insert(0, WifiNetwork(ssid=current, connected=True, signal=100))
-    return networks
+    return next(csv.reader([line], delimiter=":", escapechar="\\", quoting=csv.QUOTE_NONE))
 
 
 def _networks_linux() -> list[WifiNetwork]:
@@ -137,7 +100,8 @@ def _fallback_from_local_config() -> list[WifiNetwork]:
 
         store = ConfigStore()
         local = store.load_local_file() or {}
-        ssid = (store.ensure().wifi_ssid or local.get("wifi_ssid") or "").strip()
+        config = store.load()
+        ssid = ((config and config.wifi_ssid) or local.get("wifi_ssid") or "").strip()
         if ssid:
             return [WifiNetwork(ssid=ssid, connected=True, signal=100)]
     except Exception:
@@ -152,7 +116,8 @@ def list_networks() -> list[WifiNetwork]:
     system = platform.system()
     networks: list[WifiNetwork] = []
     if system == "Darwin":
-        networks = _networks_mac(dev_mode=dev_mode)
+        current = _current_ssid_mac()
+        networks = [WifiNetwork(ssid=current, connected=True, signal=100)] if current else []
     elif system == "Linux":
         networks = _networks_linux()
     if not networks and dev_mode:

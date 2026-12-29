@@ -115,7 +115,7 @@ button:not(:disabled):active { transform: scale(.97); }
 .studio-main {
   height: calc(100dvh - var(--header-h));
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 360px;
+  grid-template-columns: minmax(0, 1fr) min(360px, 46vw);
   grid-template-rows: minmax(0, 1fr) auto;
   grid-template-areas: "work sheet" "dock sheet";
 }
@@ -214,6 +214,7 @@ button:not(:disabled):active { transform: scale(.97); }
 .overlay-guide { top: 1220px; height: 100px; border-top: calc(2px * var(--ui)) dashed var(--accent); }
 .footer-guide { top: 1320px; height: 480px; border-top: calc(1px * var(--ui)) solid rgb(45 39 34 / 22%); }
 .overlay-guide span, .footer-guide span { position: absolute; right: calc(8px * var(--ui)); top: calc(6px * var(--ui)); }
+.is-full .overlay-guide span, .is-full .footer-guide span { display: none; }
 .footer-guide span { background: var(--field); color: var(--muted); }
 .snap-guide {
   position: absolute;
@@ -243,17 +244,22 @@ button:not(:disabled):active { transform: scale(.97); }
   -webkit-user-select: none;
 }
 .studio-layer:focus-visible { outline: calc(2px * var(--ui)) solid var(--accent-strong); outline-offset: calc(2px * var(--ui)); }
-.studio-layer.is-selected {
+/* Floats above every item. The white gap keeps the outline visible on any strip colour. */
+.studio-selection {
+  position: absolute;
   z-index: 2;
-  overflow: visible;
   outline: calc(2px * var(--ui)) solid var(--accent);
   outline-offset: calc(3px * var(--ui));
+  box-shadow: 0 0 0 calc(3px * var(--ui)) rgb(255 255 255 / 85%);
+  pointer-events: none;
 }
+.studio-selection[hidden] { display: none; }
 .layer-resize-handle {
   position: absolute;
   z-index: 4;
-  right: calc(-21px * var(--ui));
-  bottom: calc(-21px * var(--ui));
+  /* Sits on the item's corner, or just inside the strip when that corner is off it. */
+  right: max(-21px * var(--ui), 2px * var(--ui) - var(--room-right, 0px));
+  bottom: max(-21px * var(--ui), 2px * var(--ui) - var(--room-bottom, 0px));
   width: calc(34px * var(--ui));
   height: calc(34px * var(--ui));
   display: grid;
@@ -263,6 +269,7 @@ button:not(:disabled):active { transform: scale(.97); }
   background: var(--accent-strong);
   box-shadow: 0 calc(2px * var(--ui)) calc(8px * var(--ui)) rgb(45 39 34 / 30%);
   color: #fff;
+  pointer-events: auto;
   touch-action: none;
 }
 /* A 48 px touch target around the 34 px dot. */
@@ -322,7 +329,7 @@ button:not(:disabled):active { transform: scale(.97); }
   padding: 16px 18px 14px;
 }
 .sheet-header h2 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -.02em; }
-.sheet-header .icon-button { width: 40px; height: 40px; border-color: transparent; background: var(--field); }
+.sheet-header .icon-button { border-color: transparent; background: var(--field); }
 .sheet-content {
   flex: 1 1 auto;
   min-height: 0;
@@ -349,16 +356,27 @@ button:not(:disabled):active { transform: scale(.97); }
   background: #fff;
   font-size: 16px;
 }
-.text-input::placeholder { color: #8a827b; opacity: 1; }
+.text-input::placeholder { color: var(--muted); opacity: 1; }
 .text-input[aria-invalid="true"] { border-color: var(--danger); }
 .field-error { margin: 0; color: var(--danger); font-size: 13px; font-weight: 600; }
-input[type="range"] { width: 100%; height: 32px; margin: 0; accent-color: var(--accent-strong); }
+input[type="range"] { width: 100%; height: 44px; margin: 0; accent-color: var(--accent-strong); }
 
-.swatches { display: flex; flex-wrap: wrap; gap: 10px; }
+/* One row that scrolls sideways, so colour never pushes the other controls away. */
+.swatches {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  margin: -4px -18px;
+  padding: 4px 18px;
+  scrollbar-width: none;
+}
+.swatches::-webkit-scrollbar { display: none; }
 .swatch {
   position: relative;
-  width: 38px;
-  height: 38px;
+  flex: none;
+  width: 44px;
+  height: 44px;
   padding: 0;
   border: 1px solid rgb(45 39 34 / 18%);
   border-radius: 50%;
@@ -391,6 +409,7 @@ input[type="range"] { width: 100%; height: 32px; margin: 0; accent-color: var(--
 .field-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 
 .font-browser {
+  position: relative;
   display: grid;
   grid-auto-flow: column;
   grid-template-rows: repeat(2, 64px);
@@ -458,6 +477,7 @@ input[type="range"] { width: 100%; height: 32px; margin: 0; accent-color: var(--
 .option-row[aria-pressed="true"] { border-color: var(--accent-strong); background: var(--accent-soft); }
 .option-row .layer-icon { width: 36px; height: 36px; display: grid; place-items: center; flex: none; border-radius: 8px; background: var(--field); color: var(--muted); }
 .option-row .layer-icon svg { width: 20px; height: 20px; }
+.option-row .layer-icon img { width: 100%; height: 100%; object-fit: contain; }
 .option-row .row-main { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .chip { flex: none; padding: 5px 10px; border-radius: 999px; background: var(--field); color: var(--muted); font-size: 13px; font-weight: 650; }
 .chip.is-add { background: var(--accent-strong); color: #fff; }
@@ -481,6 +501,21 @@ input[type="range"] { width: 100%; height: 32px; margin: 0; accent-color: var(--
 
 .reset-confirm { display: grid; gap: 10px; padding: 14px; border-radius: var(--radius); background: var(--field); }
 .reset-confirm p { margin: 0; font-size: 14px; line-height: 1.45; }
+.faint-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 8px 8px 14px;
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  font-size: 14px;
+  line-height: 1.35;
+}
+.faint-note[hidden] { display: none; }
+.faint-note .action-button { flex: none; }
+.layer-actions { flex-wrap: nowrap; }
+.layer-actions .action-button { flex: 1 1 auto; justify-content: center; padding: 0 10px; white-space: nowrap; }
 .sheet-divider { height: 1px; margin: 2px 0; background: var(--line); }
 
 /* Toast and blocking states */
@@ -525,7 +560,7 @@ input[type="range"] { width: 100%; height: 32px; margin: 0; accent-color: var(--
 
 /* Phones: the panel sits between the canvas and the tool bar, so the canvas
    shrinks and the item being edited stays visible above it. */
-@media (max-width: 760px) {
+@media (max-width: 500px), (max-width: 760px) and (orientation: portrait) {
   :root { --header-h: 60px; }
   .studio-main { display: flex; flex-direction: column; }
   .studio-workspace { flex: 1 1 0; }
@@ -548,6 +583,7 @@ input[type="range"] { width: 100%; height: 32px; margin: 0; accent-color: var(--
   .sheet-header { padding: 6px 16px 12px; }
   .sheet-content { padding: 0 16px 18px; }
   .sheet-header h2 { font-size: 19px; }
+  .swatches { margin: -4px -16px; padding: 4px 16px; }
   .font-browser { margin: 0 -16px; padding: 2px 16px 6px; scroll-padding: 0 16px; }
   .studio-dock { position: relative; z-index: 14; }
 }

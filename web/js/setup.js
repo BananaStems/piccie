@@ -16,7 +16,7 @@ async function call(path, body) {
     method: body ? "POST" : "GET",
     headers: { "X-Setup-Code": code, ...(body ? { "Content-Type": "application/json" } : {}) },
     body: body ? JSON.stringify(body) : undefined,
-  });
+  }).catch(() => { throw new Error("Can't reach the booth. Check that this device is on the same Wi-Fi as the booth, then try again."); });
   const data = await response.json().catch(() => ({}));
   if (response.status === 401) throw new InactiveCode(data.detail || "This setup code is no longer active.");
   if (!response.ok) {
@@ -32,8 +32,9 @@ function show(id) {
   }
 }
 
-function askForCode(message = "") {
-  sessionStorage.removeItem(CODE_KEY);
+function askForCode(message = "", keepCode = false) {
+  if (keepCode) $("code-input").value = code;
+  else sessionStorage.removeItem(CODE_KEY);
   $("code-message").textContent = message;
   $("code-message").classList.toggle("error", Boolean(message));
   show("code-card");
@@ -50,7 +51,14 @@ function setPill(id, text, on) {
   $(id).classList.toggle("on", on);
 }
 
-function render() {
+function needsCloud(id, waiting) {
+  const text = "Connect cloud storage first.";
+  if (waiting) setMessage(id, text);
+  else if ($(id).textContent === text) setMessage(id, "");
+}
+
+// After a failed save the form keeps what was typed, so a retry sends the same values.
+function render(refill = true) {
   const onboarding = state.onboarding;
   $("setup-mode-label").textContent = onboarding ? "First-time setup" : "Booth settings";
   $("setup-title").textContent = onboarding ? "Finish setting up your booth" : "Cloud and remote access";
@@ -59,7 +67,7 @@ function render() {
   const r2 = state.r2;
   setPill("r2-status", r2 ? `Connected to ${r2.bucket}` : "Not connected", Boolean(r2));
   const r2Form = $("r2-form");
-  if (r2) {
+  if (r2 && refill) {
     r2Form.account_id.value ||= r2.account_id;
     r2Form.bucket.value = r2.bucket;
     r2Form.jurisdiction.value = r2.jurisdiction;
@@ -70,11 +78,10 @@ function render() {
   setPill("domain-status", domain.public_domain || "Off", Boolean(domain.public_domain));
   const domainForm = $("domain-form");
   domainForm.public_domain.value ||= domain.public_domain;
-  if (domain.public_bucket) domainForm.public_bucket.value = domain.public_bucket;
+  if (domain.public_bucket && refill) domainForm.public_bucket.value = domain.public_bucket;
   $("domain-off").hidden = !domain.public_domain;
   for (const element of domainForm.elements) element.disabled = !r2;
-  if (!r2) setMessage("domain-message", "Connect cloud storage first.");
-  else if ($("domain-message").textContent === "Connect cloud storage first.") setMessage("domain-message", "");
+  needsCloud("domain-message", !r2);
 
   const accessForm = $("access-form");
   $("access-title").textContent = onboarding ? "Finish setup" : "Remote access";
@@ -82,6 +89,7 @@ function render() {
   $("pin-confirm-field").hidden = !onboarding;
   $("access-submit").textContent = onboarding ? "Finish setup" : "Save SSH key";
   $("access-submit").disabled = onboarding && !r2;
+  needsCloud("access-message", onboarding && !r2);
   if (!accessForm.ssh_authorized_key.value) accessForm.ssh_authorized_key.value = state.ssh_authorized_key || "";
 }
 
@@ -89,8 +97,10 @@ async function submitting(form, messageId, busyText, action) {
   const buttons = form.querySelectorAll("button");
   buttons.forEach((button) => { button.disabled = true; });
   setMessage(messageId, busyText);
+  let saved = false;
   try {
     await action();
+    saved = true;
   } catch (error) {
     if (error instanceof InactiveCode) {
       askForCode(error.message);
@@ -99,7 +109,7 @@ async function submitting(form, messageId, busyText, action) {
     setMessage(messageId, error.message, true);
   } finally {
     buttons.forEach((button) => { button.disabled = false; });
-    if (state) render();
+    if (state) render(saved);
   }
 }
 
@@ -195,7 +205,8 @@ async function load() {
     render();
     show("setup-sections");
   } catch (error) {
-    askForCode(error.message);
+    // A booth that is out of reach says nothing about the code, so keep it.
+    askForCode(error.message, !(error instanceof InactiveCode));
   }
 }
 

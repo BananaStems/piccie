@@ -38,7 +38,8 @@ and save** under cloud storage.
 
 **"Upload pending" or "Guest download is temporarily unavailable."**
 The booth is offline. Photos are safe on the booth and upload by themselves
-when the connection returns. The guest's QR code works after that.
+when the connection returns. Guests get no QR code in the meantime, so send them
+the event's [share link](running-an-event.md#5-share-all-the-photos) afterwards.
 
 **"Upload failed."**
 Piccie retries on its own. If it keeps failing, check Wi-Fi and the cloud
@@ -50,7 +51,7 @@ are dense because the links are long. A
 [custom domain](cloudflare.md#optional-short-links-with-your-own-domain) makes
 the code much simpler.
 
-**"Camera unavailable" or "Camera preview lost."**
+**"Camera unavailable."**
 Shut the booth down, check that the camera ribbon cable is pushed fully into
 both connectors, then start it again.
 
@@ -58,8 +59,8 @@ both connectors, then start it again.
 Tap the bottom-right corner five times within two seconds, then enter your PIN.
 
 **The event says "Concluded" and Launch is greyed out.**
-Its end time has passed. Edit the event, set a later **Event ends**, and launch
-again.
+Its end time passed more than 24 hours ago. Edit the event, set a later **Event
+ends**, and launch again.
 
 ## After the event
 
@@ -71,9 +72,18 @@ Download all event strips** and select **New link**.
 The microSD card is nearly full. Delete old events you've already shared.
 
 **"Storage fault. Photos and events will be lost after power-off."**
-The booth can't write to its card safely. Share any photos you need, shut down,
-and replace the card with a new high-endurance one. Card problems are the most
-common cause.
+The booth can't use the photo storage on its card. Share any photos you still see
+in the gallery, then restart the booth once: it repairs what it can as it starts.
+If the message comes back, set up a new high-endurance card. Keep the old one:
+photos that were not uploaded yet may still be on it, and a Linux computer can
+often read them.
+
+**"The event list was damaged and has been repaired."**
+The booth lost power at a bad moment, or its card is failing. It rebuilt the list
+from what it could still read. Check your events in the gallery. The damaged list
+stays on the card as `/data/piccie.db.damaged-…`, and photos it could not match to
+an event are in `/data/recovered-orphans`. If it happens again,
+[move to a new card](advanced.md#move-to-a-new-card).
 
 ## Still stuck?
 

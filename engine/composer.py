@@ -24,9 +24,6 @@ _RESAMPLE = (
     else Image.Resampling.LANCZOS
 )
 
-STRIP_WIDTH = 600
-STRIP_HEIGHT = 1800  # 2×6″ @ 300 DPI
-
 # --- Finished-photo looks ----------------------------------------------------
 # Filters are deliberately few and obvious. They run on the captured-photo
 # preview and the photo slots in the final strip, leaving template artwork and
@@ -90,15 +87,19 @@ _BODONI = [
     "/System/Library/Fonts/Supplemental/Bodoni 72 Oldstyle Book.ttf",
     "/Library/Fonts/Bodoni 72 Smallcaps Book.ttf",
 ]
-_CURSIVE = [
-    "/System/Library/Fonts/Supplemental/Brush Script.ttf",
-    "/System/Library/Fonts/Supplemental/SnellRoundhand.ttc",
-    "/System/Library/Fonts/Supplemental/Apple Chancery.ttf",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Italic.ttf",
-]
 
 
 _FONT_CACHE: dict[tuple[str, int, int], object] = {}
+
+
+def _use_regular_weight(font) -> None:
+    """Montserrat, Raleway and others open at their thinnest weight. Template
+    Studio previews every font at regular weight, so print it that way too."""
+    try:
+        axes = font.get_variation_axes()
+    except (OSError, NotImplementedError):
+        return  # Not a variable font.
+    font.set_variation_by_axes([400 if axis["name"] in (b"Weight", "Weight") else axis["default"] for axis in axes])
 
 
 def _cached_truetype(path: str, size: int, index: int = 0):
@@ -108,6 +109,7 @@ def _cached_truetype(path: str, size: int, index: int = 0):
     font = _FONT_CACHE.get(key)
     if font is None:
         font = ImageFont.truetype(path, size, index=index)
+        _use_regular_weight(font)
         _FONT_CACHE[key] = font
     return font
 
@@ -149,10 +151,6 @@ def _load_system_font(
     return ImageFont.load_default()
 
 
-def _load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    return _load_system_font("sans", size, bold=bold)
-
-
 def _load_bodoni_72(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     path, index = _BODONI_72_BOOK
     if Path(path).exists():
@@ -176,14 +174,6 @@ def _resolve_template_font(
         return _load_system_font(spec, size, bold=bold)
     if spec in ("bodoni72", "bodoni"):
         return _load_bodoni_72(size)
-    if spec == "cursive":
-        for path in _CURSIVE:
-            if Path(path).exists():
-                try:
-                    return _cached_truetype(path, size, index=0)
-                except OSError:
-                    continue
-        return _load_system_font("serif", size, bold=bold)
     font_path = template_dir / spec
     if not font_path.is_file():
         font_path = ROOT_DIR / spec
@@ -258,43 +248,15 @@ def _placeholder_photo(
 
 
 def _layout_metrics(layout: dict) -> dict:
-    photo_slots = layout["photo_slots"]
-    padding_top = layout.get("padding_top", layout.get("padding", 0))
-    gap = layout.get("gap", 30)
-    header_height = layout.get("header_height", 0)
-    footer_height = layout.get("footer_height", 480)
-    strip_w = layout.get("strip_width", STRIP_WIDTH)
-    explicit_slot_h = layout.get("photo_height")
-    slot_w = layout.get("photo_width", strip_w)
-    edge_to_edge = layout.get("edge_to_edge", slot_w >= strip_w)
-    if edge_to_edge:
-        slot_w = strip_w
-
-    n = len(photo_slots)
-    gaps_total = max(0, n - 1) * gap
-    strip_h = layout.get("strip_height", STRIP_HEIGHT)
-    if explicit_slot_h is not None:
-        slot_h = explicit_slot_h
-        slot_heights = [slot_h] * n
-    else:
-        photo_area = strip_h - padding_top - header_height - footer_height - gaps_total
-        base_slot_h = photo_area // n
-        extra = photo_area % n
-        slot_heights = [base_slot_h + (1 if i < extra else 0) for i in range(n)]
-        slot_h = slot_heights[0]
-
     return {
-        "photo_slots": photo_slots,
-        "padding_top": padding_top,
-        "gap": gap,
-        "header_height": header_height,
-        "footer_height": footer_height,
-        "slot_w": slot_w,
-        "slot_h": slot_h,
-        "slot_heights": slot_heights,
-        "edge_to_edge": edge_to_edge,
-        "strip_w": strip_w,
-        "strip_h": strip_h,
+        "photo_slots": layout["photo_slots"],
+        "padding_top": layout["padding_top"],
+        "gap": layout["gap"],
+        "footer_height": layout["footer_height"],
+        "slot_w": layout["photo_width"],
+        "slot_h": layout["photo_height"],
+        "strip_w": layout["strip_width"],
+        "strip_h": layout["strip_height"],
     }
 
 
@@ -316,74 +278,31 @@ def render_strip_image(
     photo_slots = metrics["photo_slots"]
     padding_top = metrics["padding_top"]
     gap = metrics["gap"]
-    header_height = metrics["header_height"]
     footer_height = metrics["footer_height"]
     slot_w = metrics["slot_w"]
-    slot_heights = metrics["slot_heights"]
-    edge_to_edge = metrics["edge_to_edge"]
+    slot_h = metrics["slot_h"]
     strip_w = metrics["strip_w"]
     strip_h = metrics["strip_h"]
 
     bg_color = template.colors.get("strip_background", "#111111")
     text_color = template.colors.get("strip_text", "#FFFFFF")
-    accent = template.colors.get("accent", "#E8B86D")
-    separator_color = template.colors.get("photo_separator", bg_color)
 
     canvas = Image.new("RGB", (strip_w, strip_h), bg_color)
     draw = ImageDraw.Draw(canvas)
 
     y = padding_top
 
-    if header_height > 0:
-        header_box = (30, y + 10, strip_w - 60, header_height - 40)
-        header_font = _fit_text(
-            draw,
-            line1,
-            header_box,
-            lambda size: _resolve_template_font(template, "title", size, bold=True),
-            max_size=30,
-            min_size=14,
-        )
-        header_date_font = _resolve_template_font(template, "date", 18)
-        draw.text(
-            (strip_w // 2, y + header_height // 2 - 14),
-            line1,
-            fill=text_color,
-            font=header_font,
-            anchor="mm",
-        )
-        draw.text(
-            (strip_w // 2, y + header_height // 2 + 18),
-            _format_date(event_date),
-            fill=accent,
-            font=header_date_font,
-            anchor="mm",
-        )
-        y += header_height
-
-    border = layout.get("photo_border", 0)
-    border_color = template.colors.get("photo_border", "#FFFFFF")
-
     placeholder_color = layout.get("placeholder_color")
     placeholder_rgb = _hex_to_rgb(placeholder_color) if placeholder_color else None
 
     for idx, _slot in enumerate(photo_slots):
-        slot_h = slot_heights[idx]
         if photos and idx < len(photos):
             photo = _fit_crop(photos[idx].convert("RGB"), slot_w, slot_h)
         else:
             photo = _placeholder_photo(slot_w, slot_h, idx, placeholder_rgb)
-        x = 0 if edge_to_edge else (strip_w - slot_w) // 2
-        if border:
-            draw.rectangle(
-                [x - border, y - border, x + slot_w + border, y + slot_h + border],
-                fill=border_color,
-            )
-        canvas.paste(photo, (x, y))
-        y += slot_h
-        if idx < len(photo_slots) - 1 and gap > 0:
-            draw.rectangle([0, y, strip_w, y + gap], fill=separator_color)
-            y += gap
+        canvas.paste(photo, (0, y))
+        # The gap below shows the canvas, so it always matches the strip colour.
+        y += slot_h + gap
 
     _draw_footer_branding(
         canvas,
@@ -607,8 +526,8 @@ def _draw_footer_branding(
     layout: dict,
 ) -> None:
     draw.rectangle([0, branding_top, strip_w, branding_top + footer_height], fill=bg_color)
-    footer = layout.get("footer")
-    if footer and footer.get("layers"):
+    footer = layout.get("footer", {})
+    if footer.get("layers"):
         _draw_studio_layers(
             canvas,
             draw,
@@ -619,7 +538,7 @@ def _draw_footer_branding(
             event_date=event_date,
             date_separator=date_separator,
         )
-    elif footer:
+    else:
         heart_spec = footer.get("heart")
         if heart_spec:
             _draw_footer_asset(canvas, template=template, spec=heart_spec, branding_top=branding_top)
@@ -636,20 +555,17 @@ def _draw_footer_branding(
                 fill=text_color,
             )
         line2_spec = footer.get("line2")
-        if line2_spec:
-            if line2 and "box" in line2_spec:
-                _draw_footer_text(
-                    draw,
-                    template=template,
-                    text=line2,
-                    spec=line2_spec,
-                    branding_top=branding_top,
-                    strip_w=strip_w,
-                    footer=footer,
-                    fill=text_color,
-                )
-            elif not line2 and line2_spec.get("asset"):
-                _draw_footer_asset(canvas, template=template, spec=line2_spec, branding_top=branding_top)
+        if line2_spec and "box" in line2_spec:
+            _draw_footer_text(
+                draw,
+                template=template,
+                text=line2,
+                spec=line2_spec,
+                branding_top=branding_top,
+                strip_w=strip_w,
+                footer=footer,
+                fill=text_color,
+            )
         date_spec = footer.get("date")
         if date_spec and "box" in date_spec:
             _draw_footer_text(
@@ -662,29 +578,6 @@ def _draw_footer_branding(
                 footer=footer,
                 fill=text_color,
             )
-    else:
-        title_font = _load_font(64, bold=True)
-        date_font = _load_font(32)
-        center_y = branding_top + footer_height // 2
-        draw.text((strip_w // 2, center_y - 36), line1, fill=text_color, font=title_font, anchor="mm")
-        draw.text(
-            (strip_w // 2, center_y + 44),
-            _format_strip_date(event_date, date_separator),
-            fill=text_color,
-            font=date_font,
-            anchor="mm",
-        )
-
-    footer_text = layout.get("footer_text")
-    if footer_text:
-        tag_font = _load_font(14)
-        draw.text(
-            (strip_w // 2, branding_top + footer_height - 28),
-            footer_text,
-            fill=text_color,
-            font=tag_font,
-            anchor="mm",
-        )
 
 
 def render_strip_preview_jpeg(
@@ -795,13 +688,6 @@ def compose_strip(
         for img in images:
             img.close()
     return output_path
-
-
-def _format_date(value: str) -> str:
-    try:
-        return datetime.strptime(value, "%Y-%m-%d").strftime("%d %B %Y")
-    except ValueError:
-        return value
 
 
 def _format_strip_date(value: str, separator: str = "/") -> str:

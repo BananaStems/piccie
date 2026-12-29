@@ -38,6 +38,7 @@ def uploader_with_mock_client():
         R2Config("acct", "key", "secret", "photos")
     )
     uploader.client = MagicMock()
+    uploader.client.delete_objects.return_value = {}
     uploader.client.generate_presigned_url.side_effect = (
         lambda _operation, Params, ExpiresIn: (
             f"https://signed.example/{Params['Key']}?expires={ExpiresIn}"
@@ -157,25 +158,22 @@ def test_r2_replaces_raw_clock_skew_with_actionable_error(tmp_path, monkeypatch)
     assert str(exc.value) == CLOCK_SYNC_ERROR
 
 
-def test_publish_event_uploads_static_gallery_then_revokes_old_link(tmp_path):
+def test_publish_event_uploads_static_gallery(tmp_path):
     uploader = uploader_with_mock_client()
     event = "11111111-1111-4111-8111-111111111111"
     session = "22222222-2222-4222-8222-222222222222"
     archive = tmp_path / "download-all.zip"
     archive.write_bytes(b"zip")
-    previous = f"{event}.old"
+    token = f"{event}.secret"
     uploader.client.list_objects_v2.return_value = {
         "Contents": [{"Key": r2_event_strip_key(event, session)}],
         "IsTruncated": False,
     }
 
-    url, token = uploader.publish_event(
-        event, "Sarah & James", "2026-06-14", archive, previous
-    )
+    url = uploader.publish_event(event, "Sarah & James", "2026-06-14", archive, token)
 
     gallery_key = r2_event_gallery_key(event, token)
     assert url == f"https://signed.example/{gallery_key}?expires=604800"
-    assert token.startswith(f"{event}.")
     assert uploader.client.upload_file.call_args.args[2] == r2_event_archive_key(event)
     gallery_upload = [
         call for call in uploader.client.put_object.call_args_list
@@ -188,10 +186,7 @@ def test_publish_event_uploads_static_gallery_then_revokes_old_link(tmp_path):
         in gallery
     )
     assert gallery_upload.kwargs["ContentType"] == "text/html; charset=utf-8"
-    uploader.client.delete_object.assert_called_once_with(
-        Bucket="photos",
-        Key=r2_event_gallery_key(event, previous),
-    )
+    assert '<meta name="robots" content="noindex,nofollow">' in gallery
 
 
 def test_publish_named_event_uses_readable_folder_and_lists_new_strips(tmp_path):
@@ -206,11 +201,12 @@ def test_publish_named_event_uses_readable_folder_and_lists_new_strips(tmp_path)
         {"Contents": [], "IsTruncated": False},
     ]
 
-    url, _token = uploader.publish_event(
+    url = uploader.publish_event(
         event,
         "Sarah & James",
         "2026-06-14",
         archive,
+        f"{event}.secret",
         event_folder=folder,
     )
 
@@ -450,6 +446,7 @@ def public_uploader(domain="piccie.link"):
         )
     )
     uploader.client = MagicMock()
+    uploader.client.delete_objects.return_value = {}
     uploader.client.generate_presigned_url.side_effect = (
         lambda _operation, Params, ExpiresIn: f"https://signed.example/{Params['Key']}"
     )
@@ -534,6 +531,81 @@ def test_deleting_an_event_removes_its_public_prefix():
     assert re.fullmatch(r"[\w-]{6}/", public_prefix)
 
 
+def test_every_deletion_target_reaches_exactly_its_own_files():
+    event, session, folder, stem = NAMED_TARGET.split(":")[1:]
+    old_strip = r2_event_strip_key(event, session)
+    page = r2_event_session_page_key(event, session)
+    zips = r2_event_archive_key(event), r2_named_event_archive_key(folder)
+    names = public_uploader()
+    public = ("piccie-links", names._public_prefix(event))
+    share = names._public_share_key(event, "token")
+
+    def public_strip(key):
+        name = names._public_strip_key(event, key)
+        return [("piccie-links", name), ("piccie-links", f"{name}.jpg")]
+
+    # target: (files deleted by name, folders deleted)
+    expected = {
+        NAMED_TARGET: (
+            [("photos", r2_named_strip_key(folder, stem)), ("photos", page)]
+            + public_strip(r2_named_strip_key(folder, stem)),
+            [("photos", f"{folder}/photos/{stem}-photo-")],
+        ),
+        f"event-session:{event}:{session}": (
+            public_strip(old_strip),
+            [("photos", old_strip.removesuffix("strip.jpg"))],
+        ),
+        f"named-event:{event}:{folder}": ([], [("photos", f"{folder}/"), public]),
+        f"event:{event}": ([], [("photos", f"events/{event}/"), public]),
+        f"event-content:{event}": (
+            [("photos", zips[0])],
+            [("photos", f"events/{event}/sessions/"), public],
+        ),
+        f"event-archive:{event}": ([("photos", zips[0])], []),
+        f"named-event-archive:{event}:{folder}": ([("photos", zips[1])], []),
+        f"event-share:{event}:token": (
+            [
+                ("photos", r2_event_gallery_key(event, "token")),
+                ("piccie-links", share),
+                ("piccie-links", f"{share}.zip"),
+            ],
+            [],
+        ),
+    }
+    for target, files_and_folders in expected.items():
+        uploader = public_uploader()
+        uploader.client.list_objects_v2.side_effect = lambda Bucket, Prefix: {
+            "Contents": [{"Key": f"{Prefix}file"}]
+        }
+        uploader.delete_target(target)
+        files = [
+            (call.kwargs["Bucket"], call.kwargs["Key"])
+            for call in uploader.client.delete_object.call_args_list
+        ]
+        folders = [
+            (call.kwargs["Bucket"], item["Key"].removesuffix("file"))
+            for call in uploader.client.delete_objects.call_args_list
+            for item in call.kwargs["Delete"]["Objects"]
+        ]
+        assert (files, folders) == files_and_folders, target
+
+
+def test_files_r2_could_not_delete_are_reported():
+    uploader = uploader_with_mock_client()
+    uploader.client.list_objects_v2.return_value = {
+        "Contents": [{"Key": f"wedding/{index}"} for index in range(1500)]
+    }
+    uploader.client.delete_objects.side_effect = [
+        {"Errors": [{"Key": "wedding/7", "Code": "InternalError"}]},
+        {},
+    ]
+
+    with pytest.raises(RuntimeError, match="1 file.*InternalError"):
+        uploader.delete_target("named-event:event-1:wedding")
+
+    assert uploader.client.delete_objects.call_count == 2  # one bad file must not block the rest
+
+
 def test_custom_domain_event_gallery_and_zip_are_public_copies(tmp_path):
     uploader = public_uploader()
     strip = "wedding-2026-06-14/strips/wedding-strip-00001.jpg"
@@ -544,9 +616,10 @@ def test_custom_domain_event_gallery_and_zip_are_public_copies(tmp_path):
     archive = tmp_path / "all.zip"
     archive.write_bytes(b"zip")
     event = "11111111-1111-4111-8111-111111111111"
+    token = f"{event}.secret"
 
-    url, token = uploader.publish_event(
-        event, "Wedding", "2026-06-14", archive, event_folder="wedding-2026-06-14"
+    url = uploader.publish_event(
+        event, "Wedding", "2026-06-14", archive, token, event_folder="wedding-2026-06-14"
     )
 
     assert url.startswith("https://piccie.link/")

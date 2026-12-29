@@ -17,11 +17,11 @@ You can design your own on your phone with **Template Studio**.
    the booth.
 3. Template Studio opens with a blank strip. **Tap anything on the strip to
    edit it**, or add text, images and shapes from the bar at the bottom.
-4. Move the three photo slots, change the background, add a logo or a
-   monogram. **Layers** shows what sits in front: the top of the list is in
+4. Change the background, add a logo or a monogram. The three photos stay where
+   they are. **Layers** shows what sits in front: the top of the list is in
    front.
-5. Give the template a name and select **Keep this design**. It appears on the
-   booth straight away.
+5. Give the template a name and select **Save**. It appears on the booth straight
+   away.
 
 ### Text that changes per event
 

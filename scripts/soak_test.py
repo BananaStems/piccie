@@ -26,11 +26,6 @@ def request(method: str, url: str, body: dict | None = None, timeout: float = 60
         return json.loads(raw) if raw else {}
 
 
-def request_bytes(url: str, timeout: float = 60) -> bytes:
-    with urllib.request.urlopen(url, timeout=timeout) as resp:
-        return resp.read()
-
-
 def percentile(values: list[float], percentage: float) -> float:
     """Return a nearest-rank percentile without adding a statistics dependency."""
     if not values:
@@ -121,6 +116,7 @@ def main() -> int:
         if not final.get("strip_local_url"):
             raise RuntimeError(f"Session {session_id} returned no composed strip")
         if not args.skip_upload_check:
+            # The engine sets the link only after it followed it and got the exact strip back.
             deadline = time.monotonic() + args.upload_timeout
             while not final.get("r2_strip_url"):
                 if final.get("upload_status") in {"failed", "corrupt"}:
@@ -137,18 +133,6 @@ def main() -> int:
                     "GET",
                     f"{base}/api/sessions/{session_id}",
                     timeout=args.timeout,
-                )
-            local_strip = request_bytes(
-                f"{base}{final['strip_local_url']}",
-                timeout=args.timeout,
-            )
-            guest_strip = request_bytes(
-                final["r2_strip_url"],
-                timeout=args.timeout,
-            )
-            if guest_strip != local_strip:
-                raise RuntimeError(
-                    f"Session {session_id} guest download did not match its local strip"
                 )
         elapsed = time.perf_counter() - t0
         latencies.append(elapsed)

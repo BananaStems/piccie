@@ -37,7 +37,7 @@ def test_deploy_help_and_missing_target():
 def test_deploy_fails_safely_without_ssh_key(tmp_path):
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
-    _fake_command(fake_bin, "ssh", "exit 1")
+    _fake_command(fake_bin, "ssh", 'echo "REMOTE HOST IDENTIFICATION HAS CHANGED" >&2; exit 255')
     env = {**os.environ, "PATH": f"{fake_bin}:{os.environ['PATH']}"}
 
     result = subprocess.run(
@@ -50,6 +50,8 @@ def test_deploy_fails_safely_without_ssh_key(tmp_path):
     )
 
     assert result.returncode == 2
+    # ssh's own reason, such as a new identity after a reflash, must stay visible.
+    assert "REMOTE HOST IDENTIFICATION HAS CHANGED" in result.stderr
     assert "pi@192.168.1.145" in result.stderr
     assert "disables password login" in result.stderr
     assert "Host 192.168.1.145" in result.stderr

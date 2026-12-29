@@ -223,7 +223,6 @@ textarea {
   min-height: 88px;
   resize: vertical;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 14px;
 }
 
 input:focus,

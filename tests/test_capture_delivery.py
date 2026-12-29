@@ -128,6 +128,37 @@ def test_recover_does_not_count_corrupt_strip(capture_delivery):
     assert uploads.resume_calls == 1
 
 
+def test_recover_keeps_good_photos_next_to_a_damaged_strip(capture_delivery):
+    delivery, storage, _camera, _uploads = capture_delivery
+    session = delivery.start(create_event(storage).id)
+    for index in (1, 2, 3):
+        delivery.capture(session.id, index)
+    delivery.finalize(session.id)
+    with storage._connect() as conn:
+        conn.execute("UPDATE sessions SET created_at = '2020-01-01T00:00:00+00:00'")
+    strip = Path(session.local_path) / "strip.jpg"
+    strip.write_bytes(strip.read_bytes()[:-50])
+
+    delivery.recover()
+
+    assert storage.get_session(session.id)
+    assert len(list(Path(session.local_path).glob("photo-*.jpg"))) == 3
+
+
+def test_recover_does_not_rewrite_meta_after_an_offline_event(capture_delivery):
+    delivery, storage, _camera, _uploads = capture_delivery
+    session = delivery.start(create_event(storage).id)
+    for index in (1, 2, 3):
+        delivery.capture(session.id, index)
+    delivery.finalize(session.id)
+    storage.update_session_upload(session.id, "failed", error="offline")
+    before = storage.session_meta_path(session).stat()
+
+    delivery.recover()
+
+    assert storage.session_meta_path(session).stat() == before
+
+
 def test_start_rejects_unready_booth_before_creating_session(
     capture_delivery,
     monkeypatch,
@@ -149,6 +180,13 @@ def test_start_rejects_unready_booth_before_creating_session(
         delivery.start(event.id)
     assert degraded.value.status_code == 503
     assert "degraded" in degraded.value.detail
+
+    monkeypatch.setattr(capture_delivery_module, "data_degraded", lambda: False)
+    monkeypatch.setattr(capture_delivery_module, "disk_low", lambda: True)
+    with pytest.raises(CaptureDeliveryError) as full:
+        delivery.start(event.id)
+    assert full.value.status_code == 507
+    assert "Storage almost full" in full.value.detail
     assert storage.list_event_sessions(event.id) == []
 
 

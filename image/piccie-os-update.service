@@ -1,0 +1,12 @@
+[Unit]
+Description=Download a Piccie release and write it to the unused system slot
+
+[Service]
+# exec, not oneshot: the engine asks "is-active" to see whether this still runs.
+Type=exec
+ExecStart=/usr/local/sbin/piccie-os-update install
+# The booth stays usable meanwhile, so the camera and the screen come first.
+Nice=19
+CPUWeight=10
+IOSchedulingClass=idle
+OOMScoreAdjust=500

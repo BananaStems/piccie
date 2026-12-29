@@ -8,14 +8,14 @@ def test_legacy_grade_settings_become_neutral_look(tmp_path, monkeypatch):
     (tmp_path / "camera-settings.json").write_text(json.dumps({
         "grade_enabled": True,
         "saturation": 1.4,
-        "contrast": 1.3,
+        "exposure_value": 1.5,
         "awb_mode": "indoor",
     }))
 
     settings = CameraSettings.load()
 
     assert settings.filter_name == "clean"
-    assert settings.saturation == settings.contrast == settings.sharpness == 1.0
+    assert settings.exposure_value == 0.0
     assert settings.awb_mode == "auto"
 
 
@@ -32,3 +32,13 @@ def test_saved_unknown_look_falls_back_to_clean(tmp_path, monkeypatch):
     monkeypatch.setenv("PICCIE_DATA_DIR", str(tmp_path))
     (tmp_path / "camera-settings.json").write_text(json.dumps({"filter_name": "made-up"}))
     assert CameraSettings.load().filter_name == "clean"
+
+
+def test_saved_custom_white_balance_becomes_auto(tmp_path, monkeypatch):
+    # "Custom" locked the colours until a restart and is no longer offered.
+    monkeypatch.setenv("PICCIE_DATA_DIR", str(tmp_path))
+    (tmp_path / "camera-settings.json").write_text(
+        json.dumps({"filter_name": "warm", "awb_mode": "custom", "colour_gain_r": 1.6})
+    )
+    settings = CameraSettings.load()
+    assert (settings.awb_mode, settings.filter_name) == ("auto", "warm")

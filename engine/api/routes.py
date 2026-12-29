@@ -14,6 +14,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Literal
 
 from botocore.exceptions import ClientError, EndpointConnectionError, SSLError
 from fastapi import APIRouter, HTTPException, Request
@@ -49,7 +50,7 @@ from engine.composer import (
     render_strip_preview_jpeg,
     strip_dimensions,
 )
-from engine.config import AppConfig, ConfigStore, R2Config
+from engine.config import DATA_DIR, AppConfig, ConfigStore, R2Config
 from engine.paths import r2_named_strip_stem
 from engine.performance import (
     DEVICE_OPTIONS,
@@ -58,9 +59,10 @@ from engine.performance import (
     detected_memory_gb,
     performance_available,
 )
+from engine.os_update import run_helper, update_status
 from engine.power import schedule_poweroff
 from engine.provisioning import _r2_probe, provision_booth
-from engine.r2 import R2Uploader, link_outdated
+from engine.r2 import R2Uploader, link_outdated, signed_url_expiring
 from engine.storage import data_degraded, disk_free_mb, disk_low
 from engine.ssh_access import read_authorized_key, set_authorized_key
 from engine.template_packages import GOOGLE_FONTS, install_template
@@ -109,7 +111,8 @@ def _require_admin(request: Request) -> None:
     config = _ready_config(request)
     # Development and upgraded booths without a PIN remain usable until onboarding
     # sets one. Once configured, every admin mutation needs an in-memory session.
-    if not config.admin_pin_set:
+    # Power lost while setup finishes can leave a PIN saved before any screen asks for it.
+    if not config.admin_pin_set or _onboarding_required():
         return
     token = request.headers.get("X-Admin-Token", "")
     if token not in request.app.state.admin_tokens:
@@ -218,10 +221,9 @@ def status(request: Request) -> StatusResponse:
         disk_free_mb=disk_free_mb(),
         disk_low=disk_low(),
         data_degraded=data_degraded(),
+        event_list_repaired=request.app.state.storage.event_list_repaired,
         upload_backlog=upload_summary["pending"] + upload_summary["failed"],
-        upload_pending=upload_summary["pending"],
         upload_failed=upload_summary["failed"],
-        upload_last_error=upload_summary["last_error"],
         r2_reachable=r2_reachable,
         r2_last_error=r2_last_error,
     )
@@ -367,9 +369,6 @@ def admin_preflight(request: Request) -> dict:
         "disk_low": low,
         "wifi_ssid": ssid,
         "r2_reachable": r2_reachable,
-        "r2_error": r2_error,
-        "upload_pending": summary["pending"],
-        "upload_failed": summary["failed"],
         "errors": errors,
         "warnings": warnings,
     }
@@ -475,9 +474,17 @@ def setup_r2(request: Request, body: SetupR2Request) -> dict:
         jurisdiction=jurisdiction,
     )
     try:
-        _r2_probe(candidate)
+        cleanup_error = _r2_probe(candidate)
     except Exception as exc:  # noqa: BLE001 - shown to the person setting up
         raise HTTPException(400, _r2_setup_error(exc)) from exc
+    # A public bucket that was deleted in Cloudflare has nothing left to clean up.
+    if cleanup_error and "NoSuchBucket" not in str(cleanup_error):
+        buckets = " and ".join(filter(None, (candidate.bucket, candidate.public_bucket)))
+        raise HTTPException(
+            400,
+            f"Piccie couldn't delete its test files ({cleanup_error}). "
+            f"Check that the API token can read and write {buckets}.",
+        )
     return _save_r2(request, candidate)
 
 
@@ -596,6 +603,22 @@ def shutdown_system(request: Request) -> dict:
     except RuntimeError as exc:
         raise HTTPException(500, str(exc)) from exc
     return {"ok": True, "shutting_down": True}
+
+
+@router.get("/system/update")
+def get_system_update(request: Request, check: bool = False) -> dict:
+    _require_admin(request)
+    return update_status(DATA_DIR, check=check)
+
+
+@router.post("/system/update/{action}")
+def run_system_update(request: Request, action: Literal["start", "restart"]) -> dict:
+    _require_admin(request)
+    try:
+        run_helper(action)
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {"ok": True}
 
 
 def _event_response(event) -> EventResponse:
@@ -738,6 +761,8 @@ def _publish_event(request: Request, event_id: str, regenerate: bool) -> EventSh
         try:
             archive = _event_archive(request, event_id)
             _publish_progress.update(stage="uploading", done=0, total=archive.stat().st_size)
+            archive_target = f"named-event-archive:{event.id}:{event.r2_folder}"
+            token = f"{event.id}.{secrets.token_urlsafe(32)}"
             counted = threading.Lock()
 
             def uploaded(amount: int) -> None:
@@ -746,33 +771,36 @@ def _publish_event(request: Request, event_id: str, regenerate: bool) -> EventSh
                     _publish_progress["done"] += amount
 
             try:
-                url, token = R2Uploader(config.r2).publish_event(
+                uploader = R2Uploader(config.r2)
+                # Left in the queue, an old ZIP delete would remove the ZIP uploaded next.
+                if storage.r2_deletion_pending(archive_target):
+                    request.app.state.upload_queue.carry_out_deletion(uploader, archive_target)
+                url = uploader.publish_event(
                     event.id,
                     event.name,
                     event.date,
                     archive,
-                    previous_token=event.share_token,
+                    token,
                     event_folder=event.r2_folder,
                     on_progress=uploaded,
                 )
             except Exception as exc:
                 logger.exception("Publishing the gallery for event %s failed", event.id)
+                # shortcut: a power cut during the upload leaves its public ZIP until the event
+                # is deleted; save the token before the upload if that ever matters.
+                storage.queue_r2_deletion(f"event-share:{event.id}:{token}")
                 raise HTTPException(502, f"Could not publish the event gallery: {exc}") from exc
             finally:
                 # Only needed for the upload; kept, it doubles the event's disk use.
                 archive.unlink(missing_ok=True)
         finally:
             _publish_progress.clear()
-        storage.set_event_share(event.id, url, token)
+        # The old link goes only once the new one is saved.
+        replaced = [f"event-share:{event.id}:{event.share_token}"] if event.share_token else []
+        storage.set_event_share(event.id, url, token, *replaced)
+        if replaced:
+            request.app.state.upload_queue.retry_pending_deletions_async()
         return EventShareResponse(enabled=True, url=url)
-
-
-@router.get("/events/{event_id}/share", response_model=EventShareResponse)
-def event_share(request: Request, event_id: str) -> EventShareResponse:
-    event = request.app.state.storage.get_event(event_id)
-    if not event:
-        raise HTTPException(404, "Event not found")
-    return EventShareResponse(enabled=bool(event.share_url), url=event.share_url)
 
 
 @router.get("/events/{event_id}/share/progress")
@@ -808,7 +836,11 @@ def disable_event_share(request: Request, event_id: str) -> EventShareResponse:
             except Exception as exc:
                 logger.exception("Disabling the gallery for event %s failed", event.id)
                 raise HTTPException(502, f"Could not disable the gallery: {exc}") from exc
-        storage.set_event_share(event.id, None, None)
+        # Its ZIP has a link of its own that would keep working.
+        storage.set_event_share(
+            event.id, None, None, f"named-event-archive:{event.id}:{event.r2_folder}"
+        )
+    request.app.state.upload_queue.retry_pending_deletions_async()
     return EventShareResponse(enabled=False)
 
 
@@ -839,14 +871,12 @@ def delete_event(request: Request, event_id: str) -> dict:
 def _template_response(template) -> TemplateResponse:
     w, h = strip_dimensions(template)
     metrics = _layout_metrics(template.strip_layout)
-    layout = template.strip_layout
     return TemplateResponse(
         id=template.id,
         name=template.name,
         description=template.description,
         colors=template.colors,
         default=template.default,
-        print_label=layout.get("print_label", "Photo strip"),
         strip_width=w,
         strip_height=h,
         photo_width=metrics["slot_w"],
@@ -926,10 +956,7 @@ def delete_template(request: Request, template_id: str) -> Response:
 @router.get("/studio/bootstrap")
 def studio_bootstrap(request: Request) -> dict:
     _require_studio(request)
-    return {
-        "fonts": GOOGLE_FONTS,
-        "limits": {"footer_top": 1320, "overlay_top": 1220, "width": 600, "height": 1800},
-    }
+    return {"fonts": GOOGLE_FONTS}
 
 
 @router.post("/studio/templates", response_model=TemplateResponse)
@@ -1198,7 +1225,10 @@ def _session_response(session) -> SessionResponse:
         # Guests are normally on mobile data or venue Wi-Fi, not the booth's
         # LAN. Encode the private, time-limited R2 page itself; the booth must
         # never be part of the guest download path after the upload completes.
-        guest_qr_url=session.r2_strip_url,
+        # A signed link dies after 7 days: no QR code is better than one that fails.
+        guest_qr_url=(
+            None if signed_url_expiring(session.r2_strip_url or "") else session.r2_strip_url
+        ),
         strip_local_url=strip_url,
         photo_local_urls=[
             f"/api/sessions/{session.id}/photos/{index}"

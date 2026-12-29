@@ -46,7 +46,7 @@ const PIN_ROWS = [
 function isEditableInput(el) {
   if (!el || el.closest("#osk-panel")) return false;
   return el.matches(
-    'input:not([type="hidden"]):not([type="button"]):not([type="submit"]):not([type="checkbox"]):not([type="radio"]), textarea',
+    'input:not([type="hidden"]):not([type="button"]):not([type="submit"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea',
   );
 }
 

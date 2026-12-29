@@ -1,10 +1,10 @@
 #!/bin/bash -e
 # piccie override of pi-gen export-image/prerun.sh.
-# Adds a THIRD partition (p3 = /data) at build time so the appliance can run a
-# read-only root + writable /data. Root is kept fixed-size; the `resize` cmdline
-# token is removed (see image/pigen/cmdline.txt) so root does NOT grow to fill
-# the disk and leave no room for p3. piccie-grow-data expands p3 offline across
-# two boots, before systemd mounts it.
+# Four partitions: p1 boot, p2 system slot a, p3 system slot b, p4 /data. The
+# image ships with slot b empty; piccie-os-update installs later releases into
+# whichever slot is not running. Root is read-only and fixed-size; the `resize`
+# cmdline token is removed (see image/pigen/cmdline.txt) so it does NOT grow.
+# piccie-grow-data expands p4 offline across two boots, before systemd mounts it.
 
 IMG_FILE="${STAGE_WORK_DIR}/${IMG_FILENAME}${IMG_SUFFIX}.img"
 
@@ -20,18 +20,24 @@ ROOT_SIZE=$(du -x --apparent-size -s "${EXPORT_ROOTFS_DIR}" --exclude var/cache/
 
 # All partition sizes and starts will be aligned to this size
 ALIGN="$((8 * 1024 * 1024))"
-ROOT_MARGIN="$(echo "($ROOT_SIZE * 0.2 + 200 * 1024 * 1024) / 1" | bc)"
+# Never change these sizes or the disk ID below: booths only accept an update
+# whose partition table matches their own card.
+SLOT_SIZE="$((5 * 1024 * 1024 * 1024))"
+if [ "$((ROOT_SIZE + 500 * 1024 * 1024))" -gt "${SLOT_SIZE}" ]; then
+	echo "ERROR: the system (${ROOT_SIZE} bytes) no longer fits its ${SLOT_SIZE} byte slot"
+	exit 1
+fi
 
-# The image ships with an 8 GiB /data filesystem so the downloadable artifact
-# stays compact. On first boot p3 alone expands to the physical card's end; boot
-# and root remain fixed so the root filesystem can stay read-only.
-DATA_SIZE="$((8 * 1024 * 1024 * 1024))"
+# /data is small here so the image stays compact; the first boot expands it to
+# the physical card's end.
+DATA_SIZE="$((1024 * 1024 * 1024))"
 
 BOOT_PART_START=$((ALIGN))
 BOOT_PART_SIZE=$(((BOOT_SIZE + ALIGN - 1) / ALIGN * ALIGN))
 ROOT_PART_START=$((BOOT_PART_START + BOOT_PART_SIZE))
-ROOT_PART_SIZE=$(((ROOT_SIZE + ROOT_MARGIN + ALIGN - 1) / ALIGN * ALIGN))
-DATA_PART_START=$((ROOT_PART_START + ROOT_PART_SIZE))
+ROOT_PART_SIZE=$(((SLOT_SIZE + ALIGN - 1) / ALIGN * ALIGN))
+ROOT_B_PART_START=$((ROOT_PART_START + ROOT_PART_SIZE))
+DATA_PART_START=$((ROOT_B_PART_START + ROOT_PART_SIZE))
 DATA_PART_SIZE=$(((DATA_SIZE + ALIGN - 1) / ALIGN * ALIGN))
 IMG_SIZE=$((DATA_PART_START + DATA_PART_SIZE))
 
@@ -40,7 +46,11 @@ truncate -s "${IMG_SIZE}" "${IMG_FILE}"
 parted --script "${IMG_FILE}" mklabel msdos
 parted --script "${IMG_FILE}" unit B mkpart primary fat32 "${BOOT_PART_START}" "$((BOOT_PART_START + BOOT_PART_SIZE - 1))"
 parted --script "${IMG_FILE}" unit B mkpart primary ext4 "${ROOT_PART_START}" "$((ROOT_PART_START + ROOT_PART_SIZE - 1))"
+parted --script "${IMG_FILE}" unit B mkpart primary ext4 "${ROOT_B_PART_START}" "$((ROOT_B_PART_START + ROOT_PART_SIZE - 1))"
 parted --script "${IMG_FILE}" unit B mkpart primary ext4 "${DATA_PART_START}" "$((DATA_PART_START + DATA_PART_SIZE - 1))"
+# The disk ID names the partitions (PARTUUID). The same ID in every release lets
+# a new system find the boot and data partitions of the card it is installed on.
+sfdisk --disk-id "${IMG_FILE}" 0x50494343
 
 echo "Creating loop device..."
 cnt=0
@@ -58,7 +68,7 @@ done
 ensure_loopdev_partitions "$LOOP_DEV"
 BOOT_DEV="${LOOP_DEV}p1"
 ROOT_DEV="${LOOP_DEV}p2"
-DATA_DEV="${LOOP_DEV}p3"
+DATA_DEV="${LOOP_DEV}p4"
 
 ROOT_FEATURES="^huge_file"
 for FEATURE in 64bit; do

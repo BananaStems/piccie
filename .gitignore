@@ -3,6 +3,9 @@
 data/
 config/local.json
 config/piccie-provision.json
+# Saved by scripts/copy-booth.sh: guest photos and cloud keys.
+*.tar.gz
+*.tar.gz.part
 __pycache__/
 *.pyc
 .pytest_cache/

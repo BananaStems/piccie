@@ -27,7 +27,7 @@ TMP="$(mktemp 2>/dev/null || echo /tmp/pbdiag.$$)"
   echo "/boot/firmware -> $(findmnt -no FSTYPE,OPTIONS /boot/firmware 2>&1)"
   echo "/data  -> $(findmnt -no FSTYPE,OPTIONS /data 2>&1)"
   echo "### cmdline"; cat /proc/cmdline
-  echo "### appliance markers"; ls -l /data/.provisioned /data/.datapart-done /data/.DEGRADED /run/piccie.root-readonly /run/piccie.root-writable /run/piccie.degraded /run/piccie-data-grow.failed 2>&1
+  echo "### appliance markers"; ls -l /data/.provisioned /data/.datapart-done /data/.DEGRADED /run/piccie.root-readonly /run/piccie.root-writable 2>&1
   echo "### data growth"; systemctl status piccie-grow-data --no-pager -l 2>&1 | tail -20
   echo "### data growth log"; journalctl -u piccie-grow-data -b --no-pager 2>&1 | tail -40
   echo "### failed units"; systemctl --failed --no-pager

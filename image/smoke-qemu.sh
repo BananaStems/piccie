@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fast QEMU smoke test: confirm p3 grows across one reboot and systemd comes up.
+# Fast QEMU smoke test: confirm p4 grows across one reboot and systemd comes up.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -26,7 +26,7 @@ for arg in "$@"; do
 Usage: ./image/smoke-qemu.sh [--keep-running]
 
 Boots a fresh copy of the Piccie image with 256 MiB of extra virtual-card space.
-Passes after p3/ext4 growth, the controlled reboot, systemd startup, and a
+Passes after p4/ext4 growth, the controlled reboot, systemd startup, and a
 successful startup of the real engine process.
 
 The smoke boot disables QEMU's usb-net device because current Raspberry Pi

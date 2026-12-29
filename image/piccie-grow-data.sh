@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
-# Grow Piccie's final p3 /data partition without racing systemd's mount jobs.
+# Grow Piccie's final p4 /data partition without racing systemd's mount jobs.
 #
 # Boot 1 updates only the on-disk partition table, then immediately requests a
 # reboot so the kernel never has to reread a table containing the mounted root.
-# Boot 2 sees the larger p3, grows ext4 while it is still unmounted, verifies the
+# Boot 2 sees the larger p4, grows ext4 while it is still unmounted, verifies the
 # result, and lets systemd continue with data.mount and the normal data seed.
+#
+# If anything here fails, data.mount fails with it (x-systemd.requires in fstab):
+# a damaged partition is left alone and data-fallback starts the booth without it.
 set -euo pipefail
 
 DATA_MOUNT="${PICCIE_GROW_DATA_MOUNT:-/data}"
 SYS_BLOCK="${PICCIE_GROW_DATA_SYS_BLOCK:-/sys/class/block}"
-DEGRADED_MARKER="${PICCIE_GROW_DATA_DEGRADED_MARKER:-/run/piccie.degraded}"
-FAILURE_MARKER="${PICCIE_GROW_DATA_FAILURE_MARKER:-/run/piccie-data-grow.failed}"
 KERNEL_CMDLINE="${PICCIE_GROW_DATA_KERNEL_CMDLINE:-/proc/cmdline}"
-EXPECTED_PARTITION=3
+EXPECTED_PARTITION=4
 DEVICE_WAIT_SECONDS="${PICCIE_GROW_DATA_DEVICE_WAIT_SECONDS:-60}"
 
 log() {
@@ -120,8 +121,8 @@ validate_target() {
     <<<"${table_geometry}"
   [[ "${table_label}" == "dos" && "${SECTOR_BYTES}" =~ ^[0-9]+$ && "${SECTOR_BYTES}" -gt 0 ]] \
     || die "unexpected partition-table geometry for ${PARENT_DEV}: ${table_geometry}"
-  [[ "${table_part_count}" -eq 3 ]] \
-    || die "${PARENT_DEV} has ${table_part_count} partitions; expected exactly boot, root, and data"
+  [[ "${table_part_count}" -eq "${EXPECTED_PARTITION}" ]] \
+    || die "${PARENT_DEV} has ${table_part_count} partitions; expected exactly boot, two system slots, and data"
   [[ $((TABLE_START + TABLE_SIZE)) -eq "${table_max_end}" ]] \
     || die "${DATA_DEV} is not the final partition on ${PARENT_DEV}"
 
@@ -146,11 +147,6 @@ check_data_mount_state() {
   local mounted_source mounted_type
 
   SKIP_GROW=0
-  if [[ -e "${DEGRADED_MARKER}" || -e "${DATA_MOUNT}/.DEGRADED" ]]; then
-    log "${DATA_MOUNT} is in degraded/tmpfs mode; refusing to resize"
-    SKIP_GROW=1
-    return
-  fi
   if ! mountpoint -q "${DATA_MOUNT}"; then
     return
   fi
@@ -180,7 +176,7 @@ grow_partition_and_reboot() {
     || die "could not verify the updated partition table"
   read -r label sector_bytes part_count new_start new_size max_end <<<"${geometry}"
   [[ "${label}" == "dos" && "${sector_bytes}" -eq "${SECTOR_BYTES}" \
-      && "${part_count}" -eq 3 && "${new_start}" -eq "${TABLE_START}" \
+      && "${part_count}" -eq "${EXPECTED_PARTITION}" && "${new_start}" -eq "${TABLE_START}" \
       && "${new_size}" -eq "${TARGET_SIZE}" \
       && $((new_start + new_size)) -eq "${max_end}" ]] \
     || die "partition-table verification failed after updating ${DATA_DEV}: ${geometry}"
@@ -201,22 +197,23 @@ read_filesystem_geometry() {
 }
 
 check_ext4() {
-  local rc
+  local mode rc
   if [[ -r "${KERNEL_CMDLINE}" ]] && grep -qw -- "piccie.qemu=1" "${KERNEL_CMDLINE}"; then
     log "QEMU smoke mode: skipping e2fsck on the emulated SD controller"
     return 0
   fi
-  set +e
-  # Avoid issuing a full-device discard while the microSD is still on the
-  # critical boot path. It provides no integrity benefit and some SD/QEMU
-  # controllers handle the request poorly.
-  e2fsck -pf -E nodiscard "${DATA_DEV}"
-  rc=$?
-  set -e
-  case "${rc}" in
-    0|1) return 0 ;;
-    *) die "e2fsck failed for ${DATA_DEV} with status ${rc}" ;;
-  esac
+  # -p leaves some power-cut damage alone, and nobody can answer its questions on
+  # a booth. Then -y repairs everything it can.
+  for mode in -pf -fy; do
+    rc=0
+    # Avoid issuing a full-device discard while the microSD is still on the
+    # critical boot path. It provides no integrity benefit and some SD/QEMU
+    # controllers handle the request poorly.
+    e2fsck "${mode}" -E nodiscard "${DATA_DEV}" || rc=$?
+    [[ "${rc}" -gt 1 ]] || return 0
+    log "e2fsck ${mode} left ${DATA_DEV} with status ${rc}"
+  done
+  die "e2fsck could not repair ${DATA_DEV}"
 }
 
 grow_filesystem_if_needed() {
@@ -269,20 +266,6 @@ main() {
   grow_filesystem_if_needed
 }
 
-record_result() {
-  local rc=$?
-  if [[ "${rc}" -eq 0 ]]; then
-    rm -f "${FAILURE_MARKER}"
-  else
-    : >"${FAILURE_MARKER}"
-  fi
-}
-
-run_main() {
-  trap record_result EXIT
-  main "$@"
-}
-
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
-  run_main "$@"
+  main "$@"
 fi

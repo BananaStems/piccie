@@ -86,6 +86,12 @@ fi
 mv "${TMP}" "${DEST}"
 trap 'rm -f -- "${UPDATING}"' EXIT
 
+# A healthy engine can need 8 s to answer while NetworkManager is stuck.
+engine_status() { curl -fsS --max-time 10 http://127.0.0.1:8080/api/status 2>/dev/null || true; }
+# The engine starts without its camera too, so a release that loses it must be caught here.
+HEALTHY_STATUS='"camera_available":'
+[[ "$(engine_status)" != *'"camera_available":true'* ]] || HEALTHY_STATUS+=true
+
 PREVIOUS="$(readlink -f "${CURRENT}")"
 : >"${UPDATING}"
 printf '%s\n' "${PREVIOUS}" >"${ROLLBACK}"
@@ -98,7 +104,7 @@ sudo -n /usr/local/sbin/piccie-restart-engine
 
 HEALTHY=false
 for _ in $(seq 1 "${HEALTH_TRIES}"); do
-  if curl -fsS http://127.0.0.1:8080/api/status >/dev/null 2>&1; then
+  if [[ "$(engine_status)" == *"${HEALTHY_STATUS}"* ]]; then
     HEALTHY=true
     break
   fi
@@ -106,7 +112,6 @@ for _ in $(seq 1 "${HEALTH_TRIES}"); do
 done
 
 if [[ "${HEALTHY}" != true ]]; then
-  echo "release failed health check; rolling back to $(basename "${PREVIOUS}")" >&2
   rm -f -- "${APP_DIR}/current.next"
   ln -s "${PREVIOUS}" "${APP_DIR}/current.next"
   mv -Tf "${APP_DIR}/current.next" "${CURRENT}"
@@ -115,6 +120,8 @@ if [[ "${HEALTHY}" != true ]]; then
   # A failed release must not count as one of the kept fallbacks.
   rm -rf -- "${DEST}"
   rm -f -- "${ARCHIVE}"
+  # Last: after Ctrl-C on deploy.sh nobody reads this, and writing it ends the script.
+  echo "release failed health check; rolled back to $(basename "${PREVIOUS}")" >&2
   exit 4
 fi
 rm -f -- "${ROLLBACK}"
@@ -126,10 +133,10 @@ pkill -f "chromium.*--app=http://localhost:8080" 2>/dev/null || true
 rm -f -- "${ARCHIVE}"
 echo "installed ${RELEASE_ID}"
 
-# Keep the current release plus the three most recent fallbacks. Factory is tiny
-# insurance and is never pruned.
+# Keep the current release plus the three most recent fallbacks. The image's own
+# copy in /opt/piccie always remains.
 mapfile -t OLD_RELEASES < <(
-  find "${RELEASES}" -mindepth 1 -maxdepth 1 -type d ! -name factory -printf '%T@ %p\n' |
+  find "${RELEASES}" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %p\n' |
     sort -nr | tail -n +5 | cut -d' ' -f2-
 )
 for old in "${OLD_RELEASES[@]}"; do

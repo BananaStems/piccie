@@ -32,7 +32,7 @@ def write_bytes_atomic(path: Path, data: bytes) -> None:
         except OSError:
             pass
         raise
-    _fsync_dir(path.parent)
+    fsync_dir(path.parent)
 
 
 def write_text_atomic(path: Path, text: str) -> None:
@@ -43,7 +43,7 @@ def write_json_atomic(path: Path, obj: Any, *, indent: int = 2) -> None:
     write_text_atomic(path, json.dumps(obj, indent=indent))
 
 
-def _fsync_dir(directory: Path) -> None:
+def fsync_dir(directory: Path) -> None:
     # Fsync the directory so the rename itself is durable (the file's new name
     # survives a power loss, not just its contents).
     try:
@@ -71,5 +71,5 @@ def jpeg_is_intact(path: Path) -> bool:
                 return False
             fh.seek(-2, os.SEEK_END)
             return fh.read(2) == b"\xff\xd9"
-    except OSError:
+    except (OSError, ValueError):  # ValueError: a path garbled by a damaged database
         return False

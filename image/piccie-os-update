@@ -1,0 +1,475 @@
+#!/usr/bin/python3 -I
+"""Update the whole booth system from GitHub releases, without a reflash.
+
+The card holds two copies of the system, called slots: root partition 2 is slot
+a, root partition 3 is slot b. The booth runs one of them, read-only. An update
+is the same .img.xz people flash, streamed into the other slot. Then:
+
+  1. The boot files for that slot go next to the running ones (slot a at the top
+     of the boot partition, slot b in b/), and tryboot.txt points at them.
+  2. One restart asks the Raspberry Pi firmware to use tryboot.txt instead of
+     config.txt. The firmware forgets that request at once, so a crash or a
+     pulled plug always brings the old system back.
+  3. Only when the new system is healthy does tryboot.txt replace config.txt.
+
+Photos, events and settings live on partition 4 and are never touched.
+"""
+import glob
+import hashlib
+import http.client
+import json
+import lzma
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+import urllib.request
+from pathlib import Path
+
+INSTALLED = os.path.realpath(__file__) == "/usr/local/sbin/piccie-os-update"
+
+
+def seam(name: str, default: str) -> str:
+    # Test seams (tests/test_os_update.py); the installed helper ignores them.
+    return default if INSTALLED else os.environ.get(f"PICCIE_OS_UPDATE_{name}", default)
+
+
+RELEASES = seam("RELEASES", "https://github.com/BananaStems/piccie/releases")
+SIGNERS = seam("SIGNERS", "/etc/piccie/release-signers")
+BOOT = Path(seam("BOOT", "/boot/firmware"))
+DATA = Path(seam("DATA", "/data"))
+CMDLINE = Path(seam("CMDLINE", "/proc/cmdline"))
+PARTITIONS = Path(seam("PARTITIONS", "/dev/disk/by-partuuid"))
+DISK = seam("DISK", "")
+IMAGE_VERSION = Path(seam("IMAGE_VERSION", "/opt/piccie/VERSION"))
+ENGINE = seam("ENGINE", "http://127.0.0.1:8080")
+MOUNT = seam("MOUNT", "/usr/bin/mount")
+UMOUNT = seam("UMOUNT", "/usr/bin/umount")
+SYSTEMCTL = seam("SYSTEMCTL", "/usr/bin/systemctl")
+RETRY_SECONDS = float(seam("RETRY_SECONDS", "5"))
+HEALTH_SECONDS = float(seam("HEALTH_SECONDS", "300"))
+
+WORK = DATA / "update"
+STATE = WORK / "state.json"
+CONFIG = BOOT / "config.txt"
+TRYBOOT = BOOT / "tryboot.txt"
+UNIT = "piccie-os-update.service"
+
+SLOT_PARTITION = {"a": 2, "b": 3}
+SLOT_PREFIX = {"a": "", "b": "b/"}
+PERFORMANCE_BLOCK = re.compile(r"^# BEGIN PICCIE PERFORMANCE$.*?^# END PICCIE PERFORMANCE$", re.M | re.S)
+MIB = 1024 * 1024
+STOPPED = "The update stopped before it finished. Nothing changed. Start it again when you're ready."
+
+
+class UpdateError(Exception):
+    """A problem worth showing to the operator, in their words."""
+
+
+# --- state shown on the booth ------------------------------------------------
+
+
+def read_state() -> dict:
+    try:
+        return json.loads(STATE.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def write_state(**changes) -> None:
+    state = {**read_state(), **changes}
+    WORK.mkdir(mode=0o755, exist_ok=True)
+    temporary = STATE.with_suffix(".new")
+    with open(temporary, "w") as handle:
+        json.dump(state, handle)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(temporary, STATE)
+
+
+# --- which system is running -------------------------------------------------
+
+
+def running() -> tuple[str, str]:
+    """(disk id, slot) of the system that is running now."""
+    match = re.search(r"\broot=PARTUUID=([0-9a-f]{8})-0([23])\b", CMDLINE.read_text())
+    if not match:
+        raise UpdateError("This card was made before updates over the internet existed. Flash it once more by hand.")
+    return match[1], "a" if match[2] == "2" else "b"
+
+
+def configured_slot() -> str:
+    return "b" if re.search(r"^os_prefix=b/\s*$", CONFIG.read_text(), re.M) else "a"
+
+
+def version_key(version: str) -> tuple[int, ...]:
+    if not re.fullmatch(r"\d+(\.\d+){1,3}", version):
+        raise UpdateError(f"The release has an unusual version number: {version[:40]}")
+    return tuple(int(part) for part in version.split("."))
+
+
+def ask_engine(path: str) -> dict:
+    with urllib.request.urlopen(f"{ENGINE}{path}", timeout=10) as response:
+        return json.load(response)
+
+
+# --- download ----------------------------------------------------------------
+
+
+def fetch_small(name: str) -> bytes:
+    try:
+        with urllib.request.urlopen(f"{RELEASES}/latest/download/{name}", timeout=30) as response:
+            return response.read(65536)
+    except (OSError, http.client.HTTPException) as exc:
+        raise UpdateError("Couldn't reach the update server. Check the Wi-Fi, then try again.") from exc
+
+
+def fetch_manifest() -> dict:
+    body = fetch_small("piccie-update.json")
+    signature = fetch_small("piccie-update.json.sig")
+    with tempfile.NamedTemporaryFile() as handle:
+        handle.write(signature)
+        handle.flush()
+        checked = subprocess.run(
+            ["ssh-keygen", "-Y", "verify", "-f", SIGNERS, "-I", "piccie-release", "-n", "piccie-update", "-s", handle.name],
+            input=body, capture_output=True, check=False,
+        )
+    if checked.returncode != 0:
+        print(checked.stderr.decode(errors="replace"), file=sys.stderr)
+        raise UpdateError("The update isn't signed by Piccie's release key, so it was not installed.")
+    manifest = json.loads(body)
+    version_key(manifest["version"])
+    if manifest["image"] != f"piccie-v{manifest['version']}-arm64.img.xz":
+        raise UpdateError("The release has an unexpected file name.")
+    return manifest
+
+
+def download(url: str, size: int):
+    """Yield the file, picking up where it stopped when the Wi-Fi drops."""
+    offset = failures = 0
+    while offset < size:
+        try:
+            request = urllib.request.Request(url, headers={"Range": f"bytes={offset}-"})
+            with urllib.request.urlopen(request, timeout=60) as response:
+                if offset and response.status != 206:
+                    raise OSError("server cannot resume")
+                while chunk := response.read(MIB):
+                    offset += len(chunk)
+                    failures = 0
+                    yield chunk
+        except (OSError, http.client.HTTPException) as exc:
+            print(f"download stopped at {offset} of {size}: {exc}", file=sys.stderr)
+        if offset < size:
+            failures += 1
+            if failures > 20:
+                raise UpdateError("The download kept stopping. Try again on a steadier Wi-Fi.")
+            time.sleep(min(60, RETRY_SECONDS * failures))
+
+
+# --- writing the other slot --------------------------------------------------
+
+
+def partition_table(header: bytes) -> tuple:
+    """Disk id plus start and size of each partition. Data grows, so its size is left out."""
+    if header[510:512] != b"\x55\xaa":
+        raise UpdateError("The update file is not a Piccie image.")
+    entries = [struct.unpack("<II", header[446 + 16 * i + 8 : 462 + 16 * i]) for i in range(4)]
+    return header[440:444], entries[0], entries[1], entries[2], entries[3][0]
+
+
+def disk_path(partition: Path) -> str:
+    if DISK:
+        return DISK
+    name = subprocess.run(
+        ["lsblk", "--noheadings", "--nodeps", "--output", "PKNAME", str(partition)],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    return f"/dev/{name}"
+
+
+class SlotWriter:
+    """Receives the unpacked image in order; keeps its boot files and its system."""
+
+    def __init__(self, table: tuple, boot_file: str, root_device: str):
+        self.table = table
+        self.position = 0
+        self.header = b""
+        _, boot, root, _, _ = table
+        self.parts = []
+        for (start, size), path in ((boot, boot_file), (root, root_device)):
+            self.parts.append((start * 512, (start + size) * 512, open(path, "r+b" if path == root_device else "wb", buffering=0)))
+        self.root_hash = hashlib.sha256()
+        self.unsynced = 0
+
+    @property
+    def done(self) -> bool:
+        return self.position >= self.parts[1][1]
+
+    def write(self, data: bytes) -> None:
+        if len(self.header) < 512:
+            self.header += data[: 512 - len(self.header)]
+            if len(self.header) == 512 and partition_table(self.header) != self.table:
+                raise UpdateError("This release changes how the card is laid out. Flash it once by hand.")
+        for index, (start, end, target) in enumerate(self.parts):
+            piece = memoryview(data)[max(0, start - self.position) : max(0, end - self.position)]
+            if not piece:
+                continue
+            if index == 1:
+                self.root_hash.update(piece)
+            while piece:
+                piece = piece[target.write(piece) :]
+        self.position += len(data)
+        self.unsynced += len(data)
+        # Small regular flushes keep the booth responsive while gigabytes go to the card.
+        if self.unsynced >= 32 * MIB:
+            self.sync()
+
+    def sync(self) -> None:
+        for _, _, target in self.parts:
+            os.fsync(target.fileno())
+        self.unsynced = 0
+
+    def close(self) -> None:
+        for _, _, target in self.parts:
+            target.close()
+
+
+def write_slot(manifest: dict, table: tuple, boot_file: str, root_device: str) -> None:
+    writer = SlotWriter(table, boot_file, root_device)
+    file_hash = hashlib.sha256()
+    size = int(manifest["size"])
+    received = 0
+    shown = -1
+    try:
+        unpacker = lzma.LZMADecompressor()
+        for chunk in download(f"{RELEASES}/download/v{manifest['version']}/{manifest['image']}", size):
+            file_hash.update(chunk)
+            received += len(chunk)
+            # After the system partition only empty space follows: hash it, don't unpack it.
+            while not writer.done and not unpacker.eof:
+                writer.write(unpacker.decompress(chunk, max_length=4 * MIB))
+                chunk = b""
+                if unpacker.needs_input:
+                    break
+            if (percent := received * 90 // size) != shown:
+                shown = percent
+                write_state(progress=percent)
+        writer.sync()
+    except lzma.LZMAError as exc:
+        raise UpdateError("The download was damaged. Try again.") from exc
+    finally:
+        writer.close()
+    if received != size or file_hash.hexdigest() != manifest["sha256"] or not writer.done:
+        raise UpdateError("The download was damaged. Try again.")
+
+    # Cheap cards can fail silently, so read the system back from the card itself.
+    write_state(phase="checking", progress=92)
+    readback = hashlib.sha256()
+    remaining = table[2][1] * 512
+    with open(root_device, "rb", buffering=0) as device:
+        if hasattr(os, "posix_fadvise"):
+            os.posix_fadvise(device.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+        while remaining and (block := device.read(min(4 * MIB, remaining))):
+            readback.update(block)
+            remaining -= len(block)
+    if readback.hexdigest() != writer.root_hash.hexdigest():
+        raise UpdateError("The card didn't store the update correctly. It may be wearing out: replace it before your next event.")
+
+
+def install_boot_files(source: Path, disk_id: str, slot: str) -> None:
+    """Put the new kernel beside the running one and point tryboot.txt at it."""
+    target = BOOT / SLOT_PREFIX[slot]
+    if slot == "b":
+        shutil.rmtree(target, ignore_errors=True)
+        target.mkdir()
+    for needed in ("kernel8.img", "bcm2711-rpi-4-b.dtb", "overlays/README", "cmdline.txt", "config.txt"):
+        if not (source / needed).is_file():
+            raise UpdateError(f"The release is missing a boot file ({needed}).")
+    # start4.elf and friends stay as flashed: both slots share them, and a bad
+    # copy is the one thing the trial restart could not recover from.
+    for pattern in ("kernel*.img", "initramfs*", "*.dtb"):
+        for path in glob.glob(str(source / pattern)):
+            shutil.copyfile(path, target / os.path.basename(path))
+    shutil.copytree(source / "overlays", target / "overlays", dirs_exist_ok=True, copy_function=shutil.copyfile)
+    cmdline, count = re.subn(
+        r"\broot=\S+", f"root=PARTUUID={disk_id}-0{SLOT_PARTITION[slot]}", (source / "cmdline.txt").read_text()
+    )
+    if count != 1:
+        raise UpdateError("The release has an unexpected boot command.")
+    (target / "cmdline.txt").write_text(cmdline)
+
+    config = (source / "config.txt").read_text().rstrip() + "\n"
+    if SLOT_PREFIX[slot]:
+        config += f"\n[all]\nos_prefix={SLOT_PREFIX[slot]}\n"
+    write_tryboot(config)
+
+
+def write_tryboot(config: str) -> None:
+    # The operator's performance choice lives in config.txt; the new system keeps it.
+    config = PERFORMANCE_BLOCK.sub("", config).rstrip() + "\n"
+    if chosen := PERFORMANCE_BLOCK.search(CONFIG.read_text()):
+        config += f"\n{chosen[0]}\n"
+    # Everything it points to must be on the card before tryboot.txt exists.
+    os.sync()
+    temporary = BOOT / "tryboot.new"
+    temporary.write_text(config)
+    os.sync()
+    os.replace(temporary, TRYBOOT)
+    os.sync()
+
+
+# --- commands ----------------------------------------------------------------
+
+
+def install() -> None:
+    disk_id, slot = running()
+    if slot != configured_slot():
+        raise UpdateError("The last update is still being checked. Try again in five minutes.")
+    if (DATA / ".DEGRADED").exists() or not os.path.ismount(DATA) and INSTALLED:
+        raise UpdateError("The photo storage has a fault, so the booth can't update.")
+    current = IMAGE_VERSION.read_text().strip()
+    # A half-written slot must never be started.
+    TRYBOOT.unlink(missing_ok=True)
+    write_state(phase="downloading", progress=0, message="", version="", previous=current)
+    manifest = fetch_manifest()
+    # Never go back: an old release may have a known hole.
+    if version_key(manifest["version"]) <= version_key(current):
+        write_state(phase="idle", message=f"Piccie v{current} is the newest version.")
+        return
+    write_state(version=manifest["version"])
+    if shutil.disk_usage(DATA).free < 1024 * MIB:
+        raise UpdateError("Not enough free space. Delete old events, then try again.")
+
+    other = "b" if slot == "a" else "a"
+    root_device = PARTITIONS / f"{disk_id}-0{SLOT_PARTITION[other]}"
+    with open(disk_path(root_device), "rb") as disk:
+        table = partition_table(disk.read(512))
+    boot_file = WORK / "boot.img"
+    boot_mount = Path(tempfile.mkdtemp(prefix="piccie-update-"))
+    try:
+        write_slot(manifest, table, str(boot_file), str(root_device))
+        write_state(progress=98)
+        subprocess.run([MOUNT, "-o", "loop,ro", str(boot_file), str(boot_mount)], check=True)
+        try:
+            install_boot_files(boot_mount, disk_id, other)
+        finally:
+            subprocess.run([UMOUNT, str(boot_mount)], check=True)
+    finally:
+        boot_file.unlink(missing_ok=True)
+        os.rmdir(boot_mount)
+
+    write_state(phase="ready", progress=100)
+    # Nobody wants a restart in the middle of a party: then the operator picks the moment.
+    try:
+        event_running = bool(ask_engine("/api/status").get("active_event_id"))
+    except (OSError, ValueError, http.client.HTTPException):
+        event_running = True
+    if not event_running:
+        restart()
+
+
+def restart() -> None:
+    if read_state().get("phase") != "ready" or not TRYBOOT.exists():
+        raise UpdateError("There is no downloaded update to start.")
+    try:
+        camera = bool(ask_engine("/api/status").get("camera_available"))
+    except (OSError, ValueError, http.client.HTTPException):
+        camera = False
+    write_tryboot(TRYBOOT.read_text())
+    write_state(phase="restarting", camera=camera, problem="it never finished starting")
+    os.sync()
+    subprocess.run([SYSTEMCTL, "reboot", "--reboot-argument=0 tryboot"], check=True)
+
+
+def find_problem(camera_expected: bool) -> str:
+    """Empty once the engine answers, the touchscreen page is alive and the camera still works."""
+    deadline = time.monotonic() + HEALTH_SECONDS
+    while True:
+        try:
+            status = ask_engine("/api/status")
+            page_seen = ask_engine("/api/kiosk/status")["heartbeat_age_seconds"]
+            if status["data_degraded"]:
+                problem = "the photo storage had a fault"
+            elif page_seen is None or page_seen > 30:
+                problem = "the screen didn't load"
+            elif camera_expected and not status["camera_available"]:
+                problem = "the camera wasn't found"
+            else:
+                return ""
+        except (OSError, ValueError, KeyError, http.client.HTTPException):
+            problem = "the booth software didn't answer"
+        if time.monotonic() > deadline:
+            return problem
+        time.sleep(min(5, RETRY_SECONDS))
+
+
+def confirm() -> None:
+    """Runs on every boot: keep a new system that works, tidy up after one that did not."""
+    state = read_state()
+    phase = state.get("phase")
+    version, previous = state.get("version", ""), state.get("previous", "")
+    if running()[1] != configured_slot():
+        kept = False
+        try:
+            if problem := find_problem(bool(state.get("camera"))):
+                write_state(problem=problem)
+            else:
+                os.replace(TRYBOOT, CONFIG)
+                os.sync()
+                kept = True
+                write_state(phase="installed", message=f"Updated to v{version}.")
+        finally:
+            if not kept:
+                # config.txt still names the old system, so a plain restart goes back to it.
+                subprocess.run([SYSTEMCTL, "reboot"], check=True)
+    elif phase == "restarting" and IMAGE_VERSION.read_text().strip() == version:
+        # Power was cut just after the switch became permanent.
+        write_state(phase="installed", message=f"Updated to v{version}.")
+    elif phase == "restarting":
+        TRYBOOT.unlink(missing_ok=True)
+        write_state(phase="failed", message=f"v{version} didn't work: {state.get('problem')}. The booth went back to v{previous}. Nothing was lost.")
+    elif phase in ("downloading", "checking"):
+        write_state(phase="failed", message=STOPPED)
+
+
+def start() -> None:
+    if subprocess.run([SYSTEMCTL, "is-active", "--quiet", UNIT], check=False).returncode == 0:
+        return
+    write_state(phase="downloading", progress=0, message="", version="")
+    try:
+        subprocess.run([SYSTEMCTL, "start", UNIT], check=True)
+    except subprocess.CalledProcessError:
+        write_state(phase="failed", message=STOPPED)
+        raise
+
+
+def main() -> int:
+    command = sys.argv[1] if len(sys.argv) == 2 else ""
+    if command not in ("start", "install", "restart", "confirm"):
+        print("usage: piccie-os-update start|install|restart|confirm", file=sys.stderr)
+        return 2
+    if INSTALLED and os.geteuid() != 0:
+        print("piccie-os-update must run as root", file=sys.stderr)
+        return 2
+    try:
+        globals()[command]()
+    except UpdateError as exc:
+        print(f"piccie-os-update: {exc}", file=sys.stderr)
+        if command == "install":
+            write_state(phase="failed", message=str(exc))
+        return 1
+    except Exception:
+        traceback.print_exc()
+        if command == "install":
+            write_state(phase="failed", message="The update couldn't be installed. Nothing changed. Try again.")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

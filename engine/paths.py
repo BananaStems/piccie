@@ -34,10 +34,6 @@ def r2_event_gallery_key(event_id: str, token: str) -> str:
     return f"{r2_event_prefix(event_id)}shares/{digest}.html"
 
 
-def r2_session_target(event_id: str, session_id: str) -> str:
-    return f"event-session:{event_id}:{session_id}"
-
-
 def r2_named_event_folder(event_name: str, event_date: str) -> str:
     """Human-readable R2 folder used for an event's guest media."""
     return f"{slugify(event_name)}-{event_date}"

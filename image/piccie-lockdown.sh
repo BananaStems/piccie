@@ -2,7 +2,7 @@
 # Verify Piccie's root is read-only from the start of every boot.
 #
 # No live booth ever regenerates an initramfs or asks raspi-config to mutate its
-# boot files. Root is mounted ro by the factory cmdline + fstab. Persistent
+# boot files. Root is mounted ro by the factory cmdline. Persistent
 # application state and NetworkManager profiles live on /data.
 #
 # Recovery: create piccie-no-readonly on the FAT boot partition. This service
@@ -25,7 +25,7 @@ if [[ -e "${BOOT_DIR}/piccie-no-readonly" ]]; then
   exit 0
 fi
 
-# The kernel command line and fstab both request ro. Enforce it here as well so
+# The kernel command line requests ro. Enforce it here as well so
 # an accidental missing kernel token fails closed without relying on the
 # distribution's generic systemd-remount-fs service.
 case ",$("${FINDMNT}" -no OPTIONS "${ROOT_MOUNT}" 2>/dev/null)," in

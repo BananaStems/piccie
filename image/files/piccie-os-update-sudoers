@@ -1,0 +1,2 @@
+pi ALL=(root) NOPASSWD: /usr/local/sbin/piccie-os-update start
+pi ALL=(root) NOPASSWD: /usr/local/sbin/piccie-os-update restart

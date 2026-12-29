@@ -9,7 +9,6 @@ from pathlib import Path
 
 from engine.atomicio import jpeg_is_intact
 from engine.config import ConfigStore, R2Config
-from engine.paths import r2_session_target
 from engine.r2 import R2Uploader
 from engine.storage import Storage
 
@@ -26,7 +25,6 @@ class UploadJob:
     session_id: str
     event_id: str
     session_dir: Path
-    cloud_target: str | None = None
 
 
 class UploadQueue:
@@ -49,15 +47,11 @@ class UploadQueue:
         self._inflight: set[str] = set()
         self._inflight_events: dict[str, str] = {}
         self._inflight_lock = threading.Lock()
+        self._deletion_lock = threading.Lock()
         self._thread = threading.Thread(target=self._worker, daemon=True)
         self._thread.start()
         self._rescan_thread = threading.Thread(target=self._rescan_loop, daemon=True)
         self._rescan_thread.start()
-
-    @property
-    def backlog(self) -> int:
-        summary = self.storage.upload_summary()
-        return summary["pending"] + summary["failed"]
 
     @property
     def cloud_health(self) -> tuple[bool | None, str | None]:
@@ -149,30 +143,29 @@ class UploadQueue:
                 logger.info("Deferred R2 deletion while upload is active: %s", target)
                 continue
             try:
-                uploader.delete_target(target)
-                self.storage.complete_r2_deletion(target)
-                deleted += 1
+                deleted += self.carry_out_deletion(uploader, target)
             except Exception as exc:
                 logger.warning("Failed to delete R2 session %s: %s", target, exc)
         return deleted
 
+    def carry_out_deletion(self, uploader: R2Uploader, target: str) -> bool:
+        """Delete one queued target, unless another thread has done so by now."""
+        # One at a time: a stalled ZIP delete must end before a new ZIP takes the same name.
+        with self._deletion_lock:
+            if not self.storage.r2_deletion_pending(target):
+                return False
+            uploader.delete_target(target)
+            self.storage.complete_r2_deletion(target)
+        return True
+
     def _deletion_conflicts_with_upload(self, target: str) -> bool:
+        kind, *ids = target.split(":")
         with self._inflight_lock:
-            inflight = dict(self._inflight_events)
-        if target.startswith("named-event-session:"):
-            session_id = target.split(":", 4)[2]
-            return session_id in inflight
-        if target.startswith("named-event-") or target.startswith("named-event:"):
-            event_id = target.split(":", 2)[1]
-            return event_id in inflight.values()
-        if target.startswith("event-session:"):
-            _, _event_id, session_id = target.split(":", 2)
-            return session_id in inflight
-        if target.startswith(
-            ("event:", "event-content:", "event-archive:", "event-share:")
-        ):
-            event_id = target.split(":", 2)[1]
-            return event_id in inflight.values()
+            if kind in ("event-session", "named-event-session"):
+                return ids[1] in self._inflight_events
+            # Strip uploads never write the gallery page or ZIP, so those need not wait.
+            if kind in ("event", "event-content", "named-event"):
+                return ids[0] in self._inflight_events.values()
         return False
 
     def resume_pending(self) -> int:
@@ -218,12 +211,10 @@ class UploadQueue:
                 # The first startup probe can run before Wi-Fi auto-connects.
                 # Retry quickly until R2 is proven reachable; upload failures
                 # also set this false so recovery does not require a reboot.
-                if self.cloud_health[0] is not True:
-                    self.check_cloud_health()
+                if self.cloud_health[0] is not True and not self.check_cloud_health()[0]:
+                    continue  # offline, every try fails slowly and doubles the strip's next wait
                 self.resume_pending()
                 self.retry_pending_deletions()
-                # No pruning here: it runs at boot only. A clock jump when Wi-Fi
-                # arrives would make the session a guest is in look days old.
             except Exception as exc:  # noqa: BLE001 - a rescan error must not kill the loop
                 logger.warning("Upload rescan failed: %s", exc)
 
@@ -246,38 +237,30 @@ class UploadQueue:
                 self._process(job)
             except Exception as exc:
                 logger.exception("Upload failed for %s: %s", job.session_id, exc)
-                self.storage.update_session_upload(
-                    job.session_id,
-                    "failed",
-                    error=str(exc) or type(exc).__name__,
-                    increment_attempt=True,
-                )
-                self._set_cloud_health(False, str(exc) or type(exc).__name__)
+                error = str(exc) or type(exc).__name__
+                try:
+                    if not self.storage.get_session(job.session_id):
+                        continue  # deleted during its upload, which says nothing about the cloud
+                    self._set_cloud_health(False, error)
+                    self.storage.update_session_upload(
+                        job.session_id, "failed", error=error, increment_attempt=True
+                    )
+                except Exception:  # noqa: BLE001 - a full card must not end this thread
+                    logger.exception("Could not record it; the rescan will retry %s", job.session_id)
             finally:
                 with self._inflight_lock:
                     self._inflight.discard(job.session_id)
                     self._inflight_events.pop(job.session_id, None)
                 self._queue.task_done()
 
-    def _resolve_target(self, job: UploadJob) -> str:
-        if job.cloud_target:
-            return job.cloud_target
-        stored = self.storage.get_session_target(job.session_id)
-        if stored:
-            return stored
-        return r2_session_target(job.event_id, job.session_id)
-
     def _process(self, job: UploadJob) -> None:
         config = self.config_store.load()
         uploader = self._get_uploader(config)
         if uploader is None:
             raise RuntimeError("Cloud photo delivery is not configured.")
-        event = self.storage.get_event(job.event_id)
-        if not event:
-            raise RuntimeError("The event no longer exists.")
-        target = self._resolve_target(job)
-        if self.storage.r2_deletion_pending(target):
-            return
+        target = self.storage.get_session_target(job.session_id)
+        if target is None:
+            return  # deleted while it waited in the queue
         # Never upload a strip truncated by a power yank — it would live on
         # R2 as a permanently-broken image behind the guest's QR code.
         files = [job.session_dir / "strip.jpg"]
@@ -299,7 +282,7 @@ class UploadQueue:
         self.storage.update_session_upload(job.session_id, "uploading")
         download_url = uploader.upload_session(
             job.session_dir,
-            event.id,
+            job.event_id,
             job.session_id,
             cloud_target=target,
         )
@@ -330,11 +313,7 @@ class UploadQueue:
         if session:
             self.storage.merge_session_meta(
                 session,
-                {
-                    "r2_target": target,
-                    "download_url": download_url,
-                    "upload_status": "complete",
-                },
+                {"r2_target": target, "download_url": download_url},
             )
         logger.info("Upload complete for session %s", job.session_id)
 

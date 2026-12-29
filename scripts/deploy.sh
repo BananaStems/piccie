@@ -23,7 +23,7 @@ SSH_ARGS=(
 
 if ! ssh "${SSH_ARGS[@]}" "${HOST}" \
   'test -x /usr/local/sbin/piccie-update && test -d /data/app/current' \
-  >/dev/null 2>&1; then
+  >/dev/null; then
   cat >&2 <<EOF
 Could not open key-based SSH access to ${HOST}.
 

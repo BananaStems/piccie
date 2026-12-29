@@ -21,11 +21,12 @@ from engine.capture_delivery import CaptureDelivery
 from engine.config import ConfigStore
 from engine.storage import Storage
 from engine.templates import TemplateRegistry
+from engine.upload_queue import UploadQueue
 
 
 class FakeUploadQueue:
-    backlog = 0
     cloud_health = (True, None)
+    carry_out_deletion = UploadQueue.carry_out_deletion
 
     def enqueue_best_effort(self, _job):
         return True
@@ -50,7 +51,6 @@ def client(tmp_path, monkeypatch):
         tmp_path / "ssh" / "authorized_keys",
     )
     monkeypatch.setattr("engine.storage.DATA_DIR", tmp_path)
-    monkeypatch.setattr("engine.storage.RUN_DEGRADED_MARKER", tmp_path / ".run-degraded")
 
     app = FastAPI()
     app.include_router(router)
@@ -77,7 +77,9 @@ def client(tmp_path, monkeypatch):
 
 def test_operator_auth_event_and_capture_flow(client):
     test_client, app = client
+    app.state.storage.event_list_repaired = True
     status = test_client.get("/api/status").json()
+    assert status["event_list_repaired"] is True
     assert status["version"] == (Path(__file__).parents[1] / "VERSION").read_text().strip()
     assert status["build"]
     app.state.config_store.set_admin_pin("2468")
@@ -187,7 +189,9 @@ def test_operator_can_delete_one_gallery_strip_without_removing_others(client):
     assert [session["id"] for session in remaining] == [second.id]
     assert app.state.storage.get_event(event.id).photo_count == 1
     assert app.state.storage.pending_r2_deletions() == [
-        f"named-event-session:{event.id}:{first.id}:{event.r2_folder}:wedding-strip-00001"
+        f"named-event-session:{event.id}:{first.id}:{event.r2_folder}:wedding-strip-00001",
+        f"event-archive:{event.id}",
+        f"named-event-archive:{event.id}:{event.r2_folder}",
     ]
     assert test_client.delete(f"/api/sessions/{first.id}", headers=headers).status_code == 404
 
@@ -213,6 +217,19 @@ def test_guest_qr_uses_direct_private_r2_page(client):
     assert qr_url.startswith("https://")
     assert "192.168." not in qr_url
     assert "localhost" not in qr_url
+
+
+def test_expired_guest_link_is_not_offered_as_a_qr_code(client):
+    test_client, app = client
+    event = app.state.storage.create_event("Wedding", "2026-08-01", "classic")
+    session = app.state.storage.create_session(event.id)
+    expired = "https://r2.example/s?X-Amz-Date=20200101T000000Z&X-Amz-Expires=604800"
+    app.state.storage.update_session_upload(session.id, "complete", expired)
+
+    strip = test_client.get(f"/api/sessions/{session.id}").json()
+
+    assert strip["guest_qr_url"] is None
+    assert strip["r2_strip_url"] == expired  # still says the strip was uploaded
 
 
 def test_qr_endpoint_renders_signed_r2_link_locally(client):
@@ -382,6 +399,41 @@ def test_safe_shutdown_reports_helper_failure(client, monkeypatch):
     assert response.json()["detail"] == "systemd refused shutdown"
 
 
+def test_system_update_needs_the_pin_and_shows_progress(client, monkeypatch, tmp_path):
+    test_client, app = client
+    app.state.config_store.set_admin_pin("2468")
+    calls = []
+
+    class Done:
+        returncode = 0
+
+    monkeypatch.setattr("engine.os_update.HELPER", str(tmp_path))
+    monkeypatch.setattr("engine.os_update.IMAGE_VERSION_FILE", tmp_path / "VERSION")
+    monkeypatch.setattr("engine.os_update._check", lambda _force: None)
+    monkeypatch.setattr("engine.os_update._latest", {"version": "1.10.0", "size_mb": 1016})
+    monkeypatch.setattr("engine.os_update.subprocess.run", lambda command, **_kwargs: calls.append(command) or Done)
+    monkeypatch.setattr("engine.api.routes.DATA_DIR", tmp_path)
+    (tmp_path / "VERSION").write_text("1.9.0\n")
+
+    assert test_client.get("/api/system/update").status_code == 401
+    assert test_client.post("/api/system/update/start").status_code == 401
+    assert calls == []
+
+    token = test_client.post("/api/admin/unlock", json={"pin": "2468"}).json()["token"]
+    headers = {"X-Admin-Token": token}
+    status = test_client.get("/api/system/update", headers=headers).json()
+    assert (status["available"], status["phase"]) == (True, "idle")
+    assert test_client.post("/api/system/update/confirm", headers=headers).status_code == 422
+    assert test_client.post("/api/system/update/start", headers=headers).status_code == 200
+    assert calls[-1] == ["sudo", "-n", str(tmp_path), "start"]
+
+    (tmp_path / "update").mkdir()
+    (tmp_path / "update" / "state.json").write_text('{"phase": "downloading", "progress": 40}')
+    assert test_client.get("/api/system/update", headers=headers).json()["progress"] == 40
+    Done.returncode = 3  # the installer died without a word
+    assert test_client.get("/api/system/update", headers=headers).json()["phase"] == "failed"
+
+
 def test_phone_studio_pairs_installs_and_archives_template(client, monkeypatch):
     test_client, app = client
     monkeypatch.setattr("engine.api.routes._lan_ip", lambda: "192.168.1.40")
@@ -523,6 +575,49 @@ def test_phone_setup_connects_r2_and_finishes_onboarding(client, monkeypatch, tm
     assert test_client.get("/api/setup/state", headers=phone).status_code == 401
 
 
+def test_setup_can_be_finished_after_a_power_cut_that_saved_the_pin(client, monkeypatch, tmp_path):
+    test_client, app = client
+    monkeypatch.setenv("PICCIE_ONBOARDING", "1")
+    monkeypatch.setattr("engine.api.routes.appliance_qemu", lambda: False)
+    monkeypatch.setattr("engine.api.routes._r2_probe", lambda _config: None)
+    monkeypatch.setattr("engine.api.routes.current_ssid", lambda: "Venue")
+    phone = _phone(test_client)
+    assert test_client.post("/api/setup/r2", json=VALID_R2, headers=phone).status_code == 200
+
+    def power_cut(*_args):
+        raise OSError("power cut")
+
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr("engine.provisioning.write_text_atomic", power_cut)
+        test_client.post("/api/setup/finish", json={"admin_pin": "2468"}, headers=phone)
+    assert app.state.config_store.ensure().admin_pin_set
+    assert not (tmp_path / ".provisioned").exists()
+
+    phone = _phone(test_client)
+    finished = test_client.post("/api/setup/finish", json={"admin_pin": "1357"}, headers=phone)
+    assert finished.status_code == 200
+    # From here on the PIN is needed, and setup cannot be run a second time.
+    assert test_client.post("/api/setup-link").status_code == 401
+    token = test_client.post("/api/admin/unlock", json={"pin": "1357"}).json()["token"]
+    phone = _phone(test_client, {"X-Admin-Token": token})
+    again = test_client.post("/api/setup/finish", json={"admin_pin": "0000"}, headers=phone)
+    assert again.status_code == 409
+
+
+def test_phone_setup_refuses_keys_that_cannot_delete_public_copies(client, monkeypatch, tmp_path):
+    test_client, _app = client
+    phone = _phone(test_client)
+    monkeypatch.setattr("engine.api.routes._r2_probe", lambda _config: RuntimeError("AccessDenied"))
+    refused = test_client.post("/api/setup/r2", json=VALID_R2, headers=phone)
+    assert refused.status_code == 400
+    assert "read and write photo-strips" in refused.json()["detail"]
+    assert not (tmp_path / "local.json").exists()
+
+    # The owner deleted the old public bucket: nothing is left there to delete.
+    monkeypatch.setattr("engine.api.routes._r2_probe", lambda _config: RuntimeError("NoSuchBucket"))
+    assert test_client.post("/api/setup/r2", json=VALID_R2, headers=phone).status_code == 200
+
+
 def test_phone_setup_rejected_r2_keys_are_not_saved(client, monkeypatch, tmp_path):
     test_client, _app = client
 
@@ -627,6 +722,61 @@ def test_phone_setup_link_needs_the_operator_pin_after_setup(client):
     assert test_client.get("/api/setup/state", headers=phone).status_code == 401
 
 
+# Everything guests, the kiosk screens and the sign-in itself need without the PIN.
+PUBLIC_ROUTES = {
+    "GET /api/status",
+    "POST /api/admin/unlock",
+    "GET /api/wifi/networks",
+    "GET /api/settings/camera",
+    "GET /api/settings/performance",
+    "GET /api/events",
+    "GET /api/events/{event_id}",
+    "GET /api/events/{event_id}/share/progress",
+    "GET /api/events/{event_id}/sessions",
+    "POST /api/events/{event_id}/sessions",
+    "GET /api/templates",
+    "GET /api/templates/{template_id}/preview",
+    "GET /api/sessions/{session_id}",
+    "GET /api/sessions/{session_id}/photos/{photo_index}",
+    "GET /api/sessions/{session_id}/strip",
+    "POST /api/sessions/{session_id}/capture/{photo_index}",
+    "POST /api/sessions/{session_id}/finalize",
+    "POST /api/kiosk/heartbeat",
+    "GET /api/kiosk/status",
+    "GET /api/qr",
+    "GET /api/camera/frame",
+    "GET /api/camera/preview",
+}
+# Valid bodies, because a body is checked before the PIN. Setup and Studio routes use their own code.
+EVENT_BODY = {
+    "name": "x", "line1": "x", "line2": "x", "date": "2099-08-01",
+    "ends_at": "2099-08-01T23:00:00", "template_id": "classic",
+}
+ROUTE_BODIES = {
+    "PUT /api/settings/access/pin": {"pin": "0000"},
+    "POST /api/wifi/connect": {"ssid": "x"},
+    "PUT /api/settings/performance": {"device": "pi4", "mode": "standard"},
+    "POST /api/events": EVENT_BODY,
+    "PATCH /api/events/{event_id}": EVENT_BODY,
+    "POST /api/setup/finish": {"admin_pin": "0000"},
+}
+
+
+def test_every_other_route_needs_the_pin_or_a_code(client):
+    test_client, app = client
+    app.state.config_store.set_admin_pin("2468")
+    routes = {f"{method} {route.path}" for route in router.routes for method in route.methods}
+    assert PUBLIC_ROUTES <= routes
+
+    answers = {}
+    for name in routes - PUBLIC_ROUTES:
+        method, path = name.split(" ")
+        url = path.replace("{action}", "start")
+        answers[name] = test_client.request(method, url, json=ROUTE_BODIES.get(name, {})).status_code
+
+    assert {name: code for name, code in answers.items() if code != 401} == {}
+
+
 def test_removed_setup_endpoints_are_not_exposed(client):
     test_client, _app = client
     assert test_client.post("/api/onboarding/pair").status_code == 404
@@ -657,7 +807,7 @@ def test_event_share_builds_archive_and_can_be_disabled(client, monkeypatch):
         )
 
     class FakeUploader:
-        previous = []
+        tokens = []
         disabled = []
 
         def __init__(self, _config):
@@ -669,7 +819,7 @@ def test_event_share_builds_archive_and_can_be_disabled(client, monkeypatch):
             _name,
             _date,
             archive,
-            previous_token=None,
+            token,
             event_folder=None,
             on_progress=None,
         ):
@@ -688,10 +838,9 @@ def test_event_share_builds_archive_and_can_be_disabled(client, monkeypatch):
                     "photos/wedding-strip-00001-photo-02.jpg",
                     "photos/wedding-strip-00001-photo-03.jpg",
                 ]
-            assert event_folder == "wedding-2026-08-01"
-            self.previous.append(previous_token)
-            token = f"{event_id}.new-token"
-            return f"https://gallery.example/g/{token}", token
+            assert event_folder == event.r2_folder
+            self.tokens.append(token)
+            return f"https://gallery.example/g/{token}"
 
         def disable_share(self, event_id, token):
             self.disabled.append((event_id, token))
@@ -701,14 +850,16 @@ def test_event_share_builds_archive_and_can_be_disabled(client, monkeypatch):
     assert created.status_code == 200
     assert created.json()["enabled"] is True
     assert test_client.get(f"/api/events/{event.id}/share/progress").json() == {"stage": "idle"}
-    assert app.state.storage.get_event(event.id).share_token.endswith(".new-token")
+    assert app.state.storage.get_event(event.id).share_token == FakeUploader.tokens[0]
 
     regenerated = test_client.post(f"/api/events/{event.id}/share/regenerate")
     assert regenerated.status_code == 200
-    assert FakeUploader.previous[-1].endswith(".new-token")
+    first, second = FakeUploader.tokens
+    assert first != second
 
     disabled = test_client.delete(f"/api/events/{event.id}/share")
     assert disabled.json() == {"enabled": False, "url": None}
+    assert FakeUploader.disabled == [(event.id, second)]
     assert app.state.storage.get_event(event.id).share_url is None
 
 
@@ -743,21 +894,185 @@ def test_share_link_near_expiry_is_rebuilt(client, monkeypatch):
     app.state.storage.set_event_share(event.id, stale, f"{event.id}.old")
 
     class FakeUploader:
-        previous = []
-
         def __init__(self, _config):
             pass
 
-        def publish_event(self, event_id, _name, _date, _archive, previous_token=None, event_folder=None, on_progress=None):
-            self.previous.append(previous_token)
-            return "https://gallery.example/fresh", f"{event_id}.fresh"
+        def publish_event(self, *_args, **_kwargs):
+            return "https://gallery.example/fresh"
 
     monkeypatch.setattr("engine.api.routes.R2Uploader", FakeUploader)
 
     response = test_client.post(f"/api/events/{event.id}/share")
 
     assert response.json()["url"] == "https://gallery.example/fresh"
-    assert FakeUploader.previous == [f"{event.id}.old"]
+    assert app.state.storage.pending_r2_deletions() == [f"event-share:{event.id}:{event.id}.old"]
+
+
+class FakeR2:
+    """The two buckets behind R2Uploader, in memory. `broken` names a call that fails."""
+
+    def __init__(self):
+        self.objects, self.broken = set(), None
+
+    def _call(self, name):
+        if name == self.broken:
+            raise RuntimeError("venue network dropped")
+
+    def upload_file(self, _path, bucket, key, **_kwargs):
+        self.objects.add((bucket, key))
+
+    def copy_object(self, *, Bucket, Key, **_kwargs):
+        self.objects.add((Bucket, Key))
+
+    def put_object(self, *, Bucket, Key, **_kwargs):
+        self._call("put_object")
+        self.objects.add((Bucket, Key))
+
+    def delete_object(self, *, Bucket, Key):
+        self._call("delete_object")
+        self.objects.discard((Bucket, Key))
+
+    def delete_objects(self, *, Bucket, Delete):
+        self.objects -= {(Bucket, item["Key"]) for item in Delete["Objects"]}
+        return {}
+
+    def list_objects_v2(self, *, Bucket, Prefix):
+        return {"Contents": [
+            {"Key": key} for bucket, key in self.objects if bucket == Bucket and key.startswith(Prefix)
+        ]}
+
+    def generate_presigned_url(self, _operation, *, Params, ExpiresIn):
+        return f"https://signed.example/{Params['Key']}?X-Amz-Signature=1"
+
+
+@pytest.fixture(params=["", "photos.example.com"], ids=["signed", "domain"])
+def cloud(client, monkeypatch, tmp_path, request):
+    """An event with two uploaded strips on a booth connected to FakeR2."""
+    from PIL import Image
+
+    from engine.r2 import R2Uploader
+
+    test_client, app = client
+    storage, r2 = app.state.storage, FakeR2()
+    uploads = app.state.upload_queue
+    uploads.storage, uploads._deletion_lock = storage, threading.Lock()
+    monkeypatch.setattr("engine.r2.boto3.client", lambda *_args, **_kwargs: r2)
+    (tmp_path / "local.json").write_text(json.dumps({"r2": {
+        "account_id": "acct", "access_key": "key", "secret_key": "secret", "bucket": "photos",
+        "public_bucket": "links", "public_domain": request.param, "link_secret": "s" * 32,
+    }}))
+    event = storage.create_event("Wedding", "2099-08-01", "classic")
+    sessions = [storage.create_session(event.id) for _ in range(2)]
+    uploader = R2Uploader(app.state.config_store.ensure().r2)
+    for session in sessions:
+        for name in ("strip", "photo-1", "photo-2", "photo-3"):
+            Image.new("RGB", (2, 6)).save(Path(session.local_path) / f"{name}.jpg")
+        storage.mark_session_finalized(session.id)
+        uploader.upload_session(
+            Path(session.local_path), event.id, session.id,
+            cloud_target=storage.get_session_target(session.id),
+        )
+
+    def rescan():
+        for target in storage.pending_r2_deletions():
+            uploads.carry_out_deletion(uploader, target)
+
+    return test_client, r2, event, sessions, rescan
+
+
+def _zips(r2):
+    return [key for _bucket, key in r2.objects if key.endswith(".zip")]
+
+
+def _online(r2, url):
+    """Whether the file behind a guest link still exists."""
+    key = url.split("?")[0].split("/", 3)[3]
+    return any(name == key for _bucket, name in r2.objects)
+
+
+def test_deleted_strip_leaves_no_cloud_zip_after_sharing_was_disabled(cloud):
+    test_client, r2, event, sessions, rescan = cloud
+    test_client.post(f"/api/events/{event.id}/share")
+    assert _zips(r2)
+    assert test_client.delete(f"/api/events/{event.id}/share").status_code == 200
+    rescan()
+    assert _zips(r2) == []
+
+    # A publish that fails after its ZIP was uploaded leaves no link, only the ZIP.
+    r2.broken = "put_object"
+    assert test_client.post(f"/api/events/{event.id}/share").status_code == 502
+    assert _zips(r2)
+    test_client.delete(f"/api/sessions/{sessions[0].id}")
+    rescan()
+    assert _zips(r2) == []
+
+
+def test_sharing_again_is_not_undone_by_an_older_zip_deletion(cloud):
+    test_client, r2, event, sessions, rescan = cloud
+    test_client.post(f"/api/events/{event.id}/share")
+    test_client.delete(f"/api/sessions/{sessions[0].id}")  # its cloud deletions are still queued
+
+    # While the old ZIP cannot be deleted, its deletion must not be forgotten either.
+    r2.broken = "delete_object"
+    assert test_client.post(f"/api/events/{event.id}/share").status_code == 502
+    r2.broken = None
+
+    shared = test_client.post(f"/api/events/{event.id}/share").json()
+    rescan()
+
+    assert _online(r2, shared["url"])
+    assert ("photos", f"{event.r2_folder}/download-all.zip") in r2.objects
+
+
+def test_sharing_again_waits_for_a_zip_deletion_under_way(cloud):
+    test_client, r2, event, sessions, rescan = cloud
+    archive = f"{event.r2_folder}/download-all.zip"
+    test_client.post(f"/api/events/{event.id}/share")
+    test_client.delete(f"/api/sessions/{sessions[0].id}")
+    started, resume, delete = threading.Event(), threading.Event(), r2.delete_object
+
+    def stalls_once(*, Bucket, Key):
+        if Key == archive and not started.is_set():
+            started.set()
+            resume.wait(5)
+        delete(Bucket=Bucket, Key=Key)
+
+    r2.delete_object = stalls_once
+    deleting = threading.Thread(target=rescan)
+    deleting.start()
+    assert started.wait(5)
+    threading.Timer(0.5, resume.set).start()
+
+    assert test_client.post(f"/api/events/{event.id}/share").status_code == 200
+    deleting.join()
+
+    assert ("photos", archive) in r2.objects
+
+
+def test_cleared_photos_leave_nothing_behind_after_a_failed_publish(cloud):
+    test_client, r2, event, _sessions, rescan = cloud
+    r2.broken = "put_object"
+    assert test_client.post(f"/api/events/{event.id}/share").status_code == 502
+    r2.broken = None
+
+    test_client.post(f"/api/events/{event.id}/clear-photos")
+    rescan()
+
+    assert r2.objects == set()
+
+
+def test_new_link_is_saved_before_the_old_one_is_deleted(cloud):
+    test_client, r2, event, _sessions, rescan = cloud
+    old = test_client.post(f"/api/events/{event.id}/share").json()["url"]
+    r2.broken = "delete_object"  # Wi-Fi drops while the old link is being deleted
+
+    new = test_client.post(f"/api/events/{event.id}/share/regenerate")
+
+    assert new.status_code == 200
+    assert test_client.post(f"/api/events/{event.id}/share").json() == new.json()
+    r2.broken = None
+    rescan()
+    assert _online(r2, new.json()["url"]) and not _online(r2, old)
 
 
 def test_failed_publish_says_why(client, monkeypatch):

@@ -12,15 +12,19 @@ from pathlib import Path
 
 from PIL import Image, ImageFont
 
-from engine.atomicio import write_json_atomic
+from engine.atomicio import fsync_dir, write_bytes_atomic, write_json_atomic
 from engine.templates import TemplateRegistry
 
 STRIP_WIDTH = 600
 STRIP_HEIGHT = 1800
 FOOTER_TOP = 1320
 OVERLAY_TOP = 1220
+# Images and shapes may run off the strip, but this much of them must stay on it.
+MIN_VISIBLE = 24
+MAX_BLEED_SIDE = 1200
 MAX_LAYERS = 24
 MAX_ASSETS = 8
+MAX_ASSET_SIDE = 1200  # what the phone page sends at most; each image stays decoded in memory
 MAX_ASSET_BYTES = 3 * 1024 * 1024
 MAX_FONT_BYTES = 6 * 1024 * 1024
 
@@ -87,8 +91,8 @@ def _decode_asset(data_url: str) -> tuple[bytes, str]:
     try:
         with Image.open(io.BytesIO(data)) as image:
             image.verify()
-            if image.width > 4000 or image.height > 4000:
-                raise ValueError("Images must be at most 4000 pixels per side")
+            if max(image.size) > MAX_ASSET_SIDE:
+                raise ValueError(f"Images must be at most {MAX_ASSET_SIDE} pixels per side")
     except (OSError, Image.DecompressionBombError) as exc:
         raise ValueError("Image data is invalid") from exc
     return data, "png" if match.group(1) == "png" else "jpg"
@@ -105,10 +109,12 @@ def _download_font(font_id: str, destination: Path) -> str:
         data = response.read(MAX_FONT_BYTES + 1)
     if len(data) > MAX_FONT_BYTES:
         raise ValueError("Font file is too large")
+    if response.length:  # bytes still missing: a cut-off font opens but draws nothing
+        raise ValueError("The font download was interrupted. Try again.")
     font_dir = destination / "fonts"
     font_dir.mkdir(exist_ok=True)
     target = font_dir / f"{font_id}.ttf"
-    target.write_bytes(data)
+    write_bytes_atomic(target, data)
     try:
         ImageFont.truetype(str(target), 24)
     except OSError as exc:
@@ -119,7 +125,7 @@ def _download_font(font_id: str, destination: Path) -> str:
             license_data = response.read(256 * 1024)
         licenses = destination / "licenses"
         licenses.mkdir(exist_ok=True)
-        (licenses / f"{font_id}-OFL.txt").write_bytes(license_data)
+        write_bytes_atomic(licenses / f"{font_id}-OFL.txt", license_data)
     except OSError:
         # The font remains valid; its embedded metadata still identifies the licence.
         pass
@@ -151,7 +157,7 @@ def install_template(registry: TemplateRegistry, payload: dict) -> str:
             asset_dir = temporary / "assets"
             asset_dir.mkdir(exist_ok=True)
             relative = f"assets/{asset_id}.{extension}"
-            (temporary / relative).write_bytes(data)
+            write_bytes_atomic(temporary / relative, data)
             asset_paths[asset_id] = relative
 
         font_specs: dict[str, str] = {}
@@ -162,11 +168,15 @@ def install_template(registry: TemplateRegistry, payload: dict) -> str:
             kind = raw.get("type")
             if kind not in {"text", "image", "shape"}:
                 raise ValueError("Unsupported layer type")
-            width = _number(raw.get("w"), "layer width", 8, STRIP_WIDTH)
-            height = _number(raw.get("h"), "layer height", 8, STRIP_HEIGHT - OVERLAY_TOP)
-            x = _number(raw.get("x"), "layer position", 0, STRIP_WIDTH - width)
+            # Text is never cut off: it carries the names and the date.
+            bleeds = kind != "text"
+            width = _number(raw.get("w"), "layer width", 8, MAX_BLEED_SIDE if bleeds else STRIP_WIDTH)
+            height = _number(raw.get("h"), "layer height", 8, MAX_BLEED_SIDE if bleeds else STRIP_HEIGHT - OVERLAY_TOP)
+            visible_w = min(width, MIN_VISIBLE) if bleeds else width
+            visible_h = min(height, MIN_VISIBLE) if bleeds else height
+            x = _number(raw.get("x"), "layer position", visible_w - width, STRIP_WIDTH - visible_w)
             minimum_y = OVERLAY_TOP if kind == "image" else FOOTER_TOP
-            y = _number(raw.get("y"), "layer position", minimum_y, STRIP_HEIGHT - height)
+            y = _number(raw.get("y"), "layer position", minimum_y, STRIP_HEIGHT - visible_h)
             layer = {
                 "id": _safe_id(str(raw.get("id", "")), f"layer-{len(clean_layers) + 1}"),
                 "type": kind,
@@ -195,7 +205,7 @@ def install_template(registry: TemplateRegistry, payload: dict) -> str:
                     raise ValueError("Image layer is missing its asset")
                 layer.update(asset=asset_paths[asset_id], fit="contain")
             else:
-                layer.update(fill=_color(raw.get("fill"), "#df6c3f"), radius=round(_number(raw.get("radius", 0), "corner radius", 0, 100), 2))
+                layer.update(fill=_color(raw.get("fill"), "#df6c3f"), radius=round(_number(raw.get("radius", 0), "corner radius", 0, MAX_BLEED_SIDE / 2), 2))
             clean_layers.append(layer)
 
         background = _color(payload.get("background"), "#ffffff")
@@ -205,22 +215,18 @@ def install_template(registry: TemplateRegistry, payload: dict) -> str:
                 "name": name,
                 "description": "Created in Template Studio",
                 "colors": {
-                    "idle_background": background,
                     "idle_text": "#29231e",
                     "idle_subtext": "#756c63",
                     "accent": "#df6c3f",
-                    "countdown_text": "#29231e",
-                    "countdown_ring": "#df6c3f",
                     "strip_background": background,
                     "strip_text": "#29231e",
-                    "photo_border": "#ffffff",
-                    "photo_separator": "#ffffff",
                 },
                 "fonts": font_specs,
             },
         )
         write_json_atomic(temporary / "strip_layout.json", {"footer": {"layers": clean_layers}})
         os.replace(temporary, root / template_id)
+        fsync_dir(root)
         return template_id
     except Exception:
         shutil.rmtree(temporary, ignore_errors=True)

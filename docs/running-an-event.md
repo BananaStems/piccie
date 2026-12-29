@@ -21,8 +21,8 @@ gallery and its own share link.
    - **Heading** and **Subheading**, for example "Sarah & James" and "Our
      wedding".
    - **Event date**, and turn on **Date on strip** if you want it printed.
-3. Set **Event ends**. At that time the booth leaves guest mode by itself, so
-   it can't be left running.
+3. Set **Event ends**. The booth keeps taking photos until 24 hours after this
+   time. To stop sooner, [leave guest mode](#4-get-back-to-the-menu) yourself.
 4. Choose a **Template**. To make your own, see [Templates](templates.md).
 5. Select **Create**.
 
@@ -45,8 +45,9 @@ What guests do:
 3. Scan the QR code to download the strip to their phone, or tap to start
    again.
 
-If the Wi-Fi drops, guests see that their photo is safe. It uploads by itself
-when the connection returns, and the same QR code then works.
+If the Wi-Fi drops, guests see that their photo is safe, but get no QR code.
+Their strips upload by themselves when the connection returns. Send those guests
+the event's [share link](#5-share-all-the-photos) afterwards.
 
 ## 4. Get back to the menu
 

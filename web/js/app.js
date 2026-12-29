@@ -5,11 +5,7 @@ import {
   startRingCountdown,
   stopRingCountdown,
 } from "./capture-ring.js";
-import {
-  initCornerTap,
-  runProtectedCornerExit,
-  setCornerHandler,
-} from "./corner-tap.js";
+import { initCornerTap, runProtectedCornerExit } from "./corner-tap.js";
 import { closeOnScreenKeyboard, initOnScreenKeyboard } from "./osk.js";
 import { renderAdminScreen, renderGalleryScreen } from "./screens/admin.js";
 import {
@@ -47,15 +43,12 @@ const state = {
   partyState: "idle",
   sessionId: null,
   activeTemplate: null,
-  captureShellMounted: false,
   resultTimer: 120,
   resultInterval: null,
   pollInterval: null,
   qrUrl: null,
   stripUrl: null,
   resultOffline: false,
-  templateColors: {},
-  cameraSettings: null,
 };
 
 function photoCountdownSeconds(photoIndex) {
@@ -71,6 +64,7 @@ function escapeHtml(value) {
   );
 }
 
+// Pass cancelLabel: null for a message that only needs acknowledging.
 function showConfirm({ title, message, confirmLabel = "Confirm", cancelLabel = "Cancel", danger = false }) {
   return new Promise((resolve) => {
     const frame = document.getElementById("booth-frame");
@@ -114,16 +108,18 @@ function showConfirm({ title, message, confirmLabel = "Confirm", cancelLabel = "
       if (e.target === overlay) cleanup(false);
     };
 
-    actions.append(cancelBtn, confirmBtn);
+    if (cancelLabel) actions.append(cancelBtn);
+    actions.append(confirmBtn);
     panel.append(titleEl, messageEl, actions);
     overlay.append(panel);
     frame.appendChild(overlay);
-    cancelBtn.focus();
+    (cancelLabel ? cancelBtn : confirmBtn).focus();
   });
 }
 
-// cancelled. The input focuses on open, which raises the on-screen keyboard.
-function promptText({ title, value = "", placeholder = "", confirmLabel = "Save", cancelLabel = "Cancel", required = true, maxLength = 80, type = "text", inputMode = "text" }) {
+// Resolves to the typed text, or null when cancelled. The input focuses on open,
+// which raises the on-screen keyboard.
+function promptText({ title, value = "", confirmLabel }) {
   return new Promise((resolve) => {
     const frame = document.getElementById("booth-frame");
     const overlay = document.createElement("div");
@@ -140,11 +136,9 @@ function promptText({ title, value = "", placeholder = "", confirmLabel = "Save"
 
     const input = document.createElement("input");
     input.className = "prompt-input";
-    input.type = type;
-    input.inputMode = inputMode;
+    input.type = "text";
     input.value = value;
-    input.placeholder = placeholder;
-    input.maxLength = maxLength;
+    input.maxLength = 80;
     input.setAttribute("autocomplete", "off");
     const actions = document.createElement("div");
     actions.className = "confirm-actions";
@@ -152,7 +146,7 @@ function promptText({ title, value = "", placeholder = "", confirmLabel = "Save"
     const cancelBtn = document.createElement("button");
     cancelBtn.className = "btn btn-secondary";
     cancelBtn.type = "button";
-    cancelBtn.textContent = cancelLabel;
+    cancelBtn.textContent = "Cancel";
 
     const confirmBtn = document.createElement("button");
     confirmBtn.className = "btn";
@@ -166,7 +160,7 @@ function promptText({ title, value = "", placeholder = "", confirmLabel = "Save"
     };
     const submit = () => {
       const v = input.value.trim();
-      if (required && !v) {
+      if (!v) {
         input.focus();
         return;
       }
@@ -193,12 +187,6 @@ function promptText({ title, value = "", placeholder = "", confirmLabel = "Save"
     frame.appendChild(overlay);
     input.focus();
   });
-}
-
-let previewStreamUrl = null;
-
-function buildCameraPreviewUrl() {
-  return `${api.cameraPreviewUrl()}?t=${Date.now()}`;
 }
 
 // Pause/resume only HIDE the live <img>; the MJPEG connection stays open so resume
@@ -230,7 +218,10 @@ function formatResultCountdown(seconds) {
 }
 
 function returnToPartyIdle() {
+  teardownCaptureShell();
   clearTimers();
+  // A PIN pad that a guest opened and left would block the next group.
+  document.querySelector(".operator-pin-overlay")?.click();
   state.partyState = "idle";
   state.sessionId = null;
   state.qrUrl = null;
@@ -248,16 +239,13 @@ function returnToPartyIdle() {
 
 function applyTemplateTheme(colors = {}) {
   const root = document.documentElement;
-  root.style.setProperty("--party-bg", colors.idle_background || "#f2ebe3");
   root.style.setProperty("--party-text", colors.idle_text || "#2d2926");
   root.style.setProperty("--party-sub", colors.idle_subtext || "#7a7268");
   root.style.setProperty("--party-accent", colors.accent || "#c45c4a");
-  state.templateColors = colors;
 }
 
 function clearPartyTheme() {
   const root = document.documentElement;
-  root.style.removeProperty("--party-bg");
   root.style.removeProperty("--party-text");
   root.style.removeProperty("--party-sub");
   root.style.removeProperty("--party-accent");
@@ -265,8 +253,6 @@ function clearPartyTheme() {
 
 function teardownCaptureShell() {
   detachCaptureRing();
-  state.captureShellMounted = false;
-  previewStreamUrl = null;
   document.getElementById("booth-frame")?.classList.remove("capture-active");
   document.getElementById("live-preview")?.removeAttribute("src");
   const flying = document.getElementById("flying-thumb");
@@ -516,9 +502,9 @@ async function exitParty() {
   state.activeEvent = null;
   state.activeTemplate = null;
   state.partyState = "idle";
+  state.sessionId = null;
   state.view = "admin";
   clearPartyTheme();
-  setCornerHandler(handleCornerTap);
   await loadAdminData();
   render();
 }
@@ -562,7 +548,6 @@ function render() {
         render,
         api,
         escapeHtml,
-        loadAdminData,
         closeOnScreenKeyboard,
       });
       break;
@@ -611,7 +596,8 @@ function startAdminStatusPolling() {
   state.pollInterval = setInterval(async () => {
     if (state.view !== "admin") return;
     const latest = await api.status().catch(() => null);
-    if (!latest) return;
+    // The operator may have opened another screen while this was in flight.
+    if (!latest || state.view !== "admin") return;
     const connectionChanged =
       latest.wifi_ssid !== state.status?.wifi_ssid ||
       latest.r2_reachable !== state.status?.r2_reachable ||
@@ -648,7 +634,6 @@ async function enterParty(event, { persist = true } = {}) {
   state.activeTemplate = template || null;
   state.partyState = "idle";
   state.view = "party";
-  setCornerHandler(handleCornerTap);
   render();
 }
 
@@ -732,7 +717,9 @@ function renderParty() {
         </div>
       </div>`;
     document.getElementById("new-session-btn").onclick = returnToPartyIdle;
-    document.getElementById("result-reconnect")?.addEventListener("click", () => {
+    document.getElementById("result-reconnect")?.addEventListener("click", async () => {
+      // Guests can reach this button, and after a power cut no operator has unlocked the booth.
+      if (!(await requestOperatorUnlock()) || state.partyState !== "result") return;
       state.wifiReturnView = "party";
       state.view = "wifi";
       render();
@@ -779,53 +766,20 @@ function mountCaptureShell(template) {
     </div>
     <img class="flying-thumb" id="flying-thumb" hidden alt="" />`;
 
-  state.captureShellMounted = true;
   state.partyState = "capturing";
   document.getElementById("booth-frame")?.classList.add("capture-active");
-  previewStreamUrl = buildCameraPreviewUrl();
-  previewReloadAttempts = 0;
-  const preview = document.getElementById("live-preview");
-  if (preview) {
-    preview.src = previewStreamUrl;
-    preview.addEventListener("error", onPreviewError, { once: true });
-  }
+  startPreviewStream();
   const frame = document.getElementById("preview-frame");
   if (frame) attachCaptureRing(frame);
 }
 
-let previewReloadAttempts = 0;
-
-// A dropped MJPEG stream (backend restart, camera stall — both seen on this Pi)
-// must NOT be routed through showCaptureError: that stops the ring countdown,
-// which rejects the sequence's pending promise with AbortError, and the sequence
-// treats AbortError as an intentional exit — leaving the "Try again" button
-// wired to nothing and the capture screen frozen until a reboot. Instead: retry
-// the stream silently a couple of times (captures use a separate still path, so
-// a brief preview gap is harmless), then fall back to a guaranteed exit to idle.
-function onPreviewError() {
-  if (!state.captureShellMounted) return;
-  if (previewReloadAttempts < 2) {
-    previewReloadAttempts += 1;
-    setTimeout(() => {
-      const p = document.getElementById("live-preview");
-      if (!p || !state.captureShellMounted || !previewStreamUrl) return;
-      const sep = previewStreamUrl.includes("?") ? "&" : "?";
-      p.addEventListener("error", onPreviewError, { once: true });
-      p.src = `${previewStreamUrl}${sep}r=${Date.now()}`;
-    }, 1500);
-    return;
-  }
-  const el = document.getElementById("capture-error");
-  if (!el) {
-    returnToPartyIdle();
-    return;
-  }
-  el.hidden = false;
-  el.innerHTML =
-    `<p>Camera preview lost. Check the camera and restart the booth.</p>` +
-    `<button class="btn" type="button" id="preview-back">Back to start</button>`;
-  const back = document.getElementById("preview-back");
-  if (back) back.onclick = () => returnToPartyIdle();
+// Retries for as long as the capture screen is up: photos use a separate still
+// path, so a missing preview is harmless and a dead camera shows up as a failed photo.
+function startPreviewStream() {
+  const preview = document.getElementById("live-preview");
+  if (!preview) return;
+  preview.onerror = () => setTimeout(startPreviewStream, 1500);
+  preview.src = `${api.cameraPreviewUrl()}?t=${Date.now()}`;
 }
 
 function setActiveSlot(index) {
@@ -896,11 +850,16 @@ async function animateThumbnailToSlot(index, imageUrl) {
 async function showCaptureError(message) {
   const el = document.getElementById("capture-error");
   if (!el) throw new Error(message);
-  stopRingCountdown();
+  clearTimers();
   el.hidden = false;
-  el.innerHTML = `<p>${escapeHtml(message)}</p><button class="btn" type="button" id="capture-retry">Try again</button>`;
+  el.innerHTML = `<p>${escapeHtml(message)}</p><button class="btn" type="button" id="capture-retry">Try again</button><button class="btn btn-secondary" type="button" id="capture-restart">Start over</button>`;
+  document.getElementById("capture-restart").onclick = returnToPartyIdle;
+  // If this group walks away, the next one must not add to their photos.
+  state.resultTimer = 60;
+  startResultTimer();
   return new Promise((resolve) => {
     document.getElementById("capture-retry").onclick = () => {
+      clearTimers();
       el.hidden = true;
       el.innerHTML = "";
       resolve();
@@ -908,12 +867,17 @@ async function showCaptureError(message) {
   });
 }
 
-async function finalizeSession() {
-  teardownCaptureShell();
-  state.partyState = "composing";
-  renderParty();
+async function finalizeSession(sessionId) {
+  // The strip is always built, but only drawn while its session is still on screen.
+  const left = () => state.sessionId !== sessionId;
+  if (!left()) {
+    teardownCaptureShell();
+    state.partyState = "composing";
+    renderParty();
+  }
   try {
-    const session = await api.finalize(state.sessionId);
+    const session = await api.finalize(sessionId);
+    if (left()) return;
     state.stripUrl = session.strip_local_url
       ? `${window.location.origin}${session.strip_local_url}?t=${Date.now()}`
       : null;
@@ -926,53 +890,57 @@ async function finalizeSession() {
     startResultTimer();
     if (!session.r2_strip_url) pollUpload();
   } catch (e) {
+    if (left()) return;
     // Keep the session: its three photos are saved and the strip can be built again.
     app.innerHTML = `<div class="screen centered"><p class="error-text">${escapeHtml(e.message)}</p><button class="btn" id="finalize-retry">Try again</button><button class="btn btn-secondary" id="back-idle">Back to idle</button></div>`;
-    document.getElementById("finalize-retry").onclick = finalizeSession;
+    document.getElementById("finalize-retry").onclick = () => finalizeSession(sessionId);
     document.getElementById("back-idle").onclick = returnToPartyIdle;
   }
 }
 
 async function runPhotoSequence() {
+  const { sessionId } = state;
+  // The operator can leave guest mode while a photo is being taken.
+  const left = () => state.sessionId !== sessionId;
   setActiveSlot(1);
   let pendingShot = startRingCountdown(
     photoCountdownSeconds(1),
     1,
-    () => captureWithFlash(state.sessionId, 1),
+    () => captureWithFlash(sessionId, 1),
   );
 
   for (let i = 1; i <= 3; i += 1) {
-    if (!state.captureShellMounted) return;
-
     while (true) {
-      if (!state.captureShellMounted) return;
+      if (left()) return;
       try {
         await pendingShot;
-        const photoUrl = `${api.photoUrl(state.sessionId, i)}?filtered=true&t=${Date.now()}`;
+        if (left()) break;
+        const photoUrl = `${api.photoUrl(sessionId, i)}?filtered=true&t=${Date.now()}`;
         await animateThumbnailToSlot(i, photoUrl);
         if (i < 3) {
           setActiveSlot(i + 1);
           pendingShot = startRingCountdown(
             photoCountdownSeconds(i + 1),
             i + 1,
-            () => captureWithFlash(state.sessionId, i + 1),
+            () => captureWithFlash(sessionId, i + 1),
           );
         }
         break;
       } catch (e) {
-        if (e?.name === "AbortError") return;
+        if (left() || e?.name === "AbortError") return;
         await showCaptureError(e.message);
-        if (!state.captureShellMounted) return;
+        // An <img> gives no error when a stream that was playing drops, so always reopen it.
+        startPreviewStream();
         setActiveSlot(i);
         pendingShot = startRingCountdown(
           photoCountdownSeconds(i),
           i,
-          () => captureWithFlash(state.sessionId, i),
+          () => captureWithFlash(sessionId, i),
         );
       }
     }
   }
-  await finalizeSession();
+  await finalizeSession(sessionId);
 }
 
 async function startSession() {
@@ -984,10 +952,12 @@ async function startSession() {
   try {
     const template = getActiveTemplate();
     const session = await api.startSession(state.activeEvent.id);
+    if (state.partyState === "idle") return; // the operator left meanwhile
     state.sessionId = session.id;
     mountCaptureShell(template);
     await runPhotoSequence();
   } catch (e) {
+    if (state.partyState === "idle") return;
     teardownCaptureShell();
     state.partyState = "idle";
     app.innerHTML = `<div class="screen centered"><p class="error-text">${escapeHtml(e.message)}</p><button class="btn" id="retry">Retry</button></div>`;
@@ -999,6 +969,7 @@ async function startSession() {
 }
 
 function pollUpload() {
+  const { sessionId } = state;
   let failures = 0;
   let checking = false;
   const stop = () => {
@@ -1006,19 +977,15 @@ function pollUpload() {
     state.pollInterval = null;
   };
   const check = async () => {
-    // The session can be cleared out from under an in-flight poll (return to
-    // idle / corner exit); bail rather than GET /sessions/null.
-    if (!state.sessionId) {
-      stop();
-      return;
-    }
     if (checking) return;
     checking = true;
     try {
       const [session, status] = await Promise.all([
-        api.getSession(state.sessionId),
+        api.getSession(sessionId),
         api.status(),
       ]);
+      // The guest or the operator may have left the result screen while this was in flight.
+      if (state.sessionId !== sessionId || state.view !== "party") return;
       state.status = status;
       failures = 0;
       if (session.r2_strip_url) {

@@ -17,10 +17,9 @@ class StatusResponse(BaseModel):
     disk_free_mb: int = 0
     disk_low: bool = False
     data_degraded: bool = False
+    event_list_repaired: bool = False
     upload_backlog: int = 0
-    upload_pending: int = 0
     upload_failed: int = 0
-    upload_last_error: str | None = None
     r2_reachable: bool | None = None
     r2_last_error: str | None = None
     active_event_id: str | None = None
@@ -147,7 +146,6 @@ class TemplateResponse(BaseModel):
     description: str
     colors: dict[str, str]
     default: bool = False
-    print_label: str = "Photo strip"
     strip_width: int = 600
     strip_height: int = 1800
     photo_width: int = 600

@@ -37,7 +37,7 @@ def test_create_event_and_session(storage):
     assert event.date_separator == "/"
     assert event.ends_at == "2026-06-14T22:30:00"
     assert event.photo_count == 0
-    assert event.r2_folder == "wedding-2026-06-14"
+    assert event.r2_folder == f"wedding-2026-06-14-{event.id[:8]}"
     session = storage.create_session(event.id)
     assert session.strip_number == 1
     assert Path(session.local_path).exists()
@@ -46,16 +46,43 @@ def test_create_event_and_session(storage):
     assert updated.photo_count == 1
 
 
-def test_event_folder_collisions_and_deleted_strip_numbers_are_not_reused(storage):
-    first_event = storage.create_event("Wedding", "2026-06-14", "classic")
-    second_event = storage.create_event("Wedding", "2026-06-14", "classic")
-    assert first_event.r2_folder == "wedding-2026-06-14"
-    assert second_event.r2_folder == "wedding-2026-06-14-2"
+def test_same_event_on_a_new_card_gets_its_own_cloud_folder(storage, tmp_path):
+    new_card = Storage(tmp_path / "new" / "test.db", tmp_path / "new" / "events")
+    targets = [
+        card.get_session_target(
+            card.create_session(card.create_event("Wedding", "2026-06-14", "classic").id).id
+        )
+        for card in (storage, new_card)
+    ]
 
-    first_session = storage.create_session(first_event.id)
+    folders = [target.split(":")[3] for target in targets]
+    assert folders[0] != folders[1]
+    assert all(folder.startswith("wedding-2026-06-14-") for folder in folders)
+
+
+def test_events_from_an_older_version_keep_their_cloud_folder(storage):
+    event = storage.create_event("Wedding", "2026-06-14", "classic")
+    session = storage.create_session(event.id)
+    storage.mark_session_finalized(session.id)
+    with storage._connect() as conn:
+        conn.execute("UPDATE events SET r2_folder = 'wedding-2026-06-14'")
+
+    upgraded = Storage(storage.db_path, storage.events_dir)
+    upgraded.update_event(event.id, "Renamed", "2026-06-15")
+
+    assert upgraded.get_event(event.id).r2_folder == "wedding-2026-06-14"
+    assert upgraded.delete_event(event.id)[1] == [
+        f"event:{event.id}",
+        f"named-event:{event.id}:wedding-2026-06-14",
+    ]
+
+
+def test_deleted_strip_numbers_are_not_reused(storage):
+    event = storage.create_event("Wedding", "2026-06-14", "classic")
+    first_session = storage.create_session(event.id)
     assert first_session.strip_number == 1
     assert storage.delete_session(first_session.id)[0] is True
-    second_session = storage.create_session(first_event.id)
+    second_session = storage.create_session(event.id)
     assert second_session.strip_number == 2
 
 
@@ -158,7 +185,7 @@ def test_migration_assigns_stable_folder_and_strip_numbers(tmp_path):
 
     migrated = Storage(db, events_dir)
 
-    assert migrated.get_event("event-1").r2_folder == "sarah-james-2026-06-14"
+    assert migrated.get_event("event-1").r2_folder == "sarah-james-2026-06-14-event-1"
     assert migrated.get_session("session-1").strip_number == 1
     assert migrated.get_session("session-2").strip_number == 2
     assert migrated.create_session("event-1").strip_number == 3
@@ -172,6 +199,15 @@ def test_event_concludes_24_hours_after_end(storage):
 
     assert event.is_concluded(datetime.fromisoformat("2026-06-15T21:59:00")) is False
     assert event.is_concluded(datetime.fromisoformat("2026-06-15T22:00:00")) is True
+
+
+def test_event_ending_in_year_9999_never_concludes(storage):
+    event = storage.create_event(
+        "Permanent booth", "2026-06-14", "classic", ends_at="9999-12-31T23:59"
+    )
+
+    assert event.launch_until().year == 9999
+    assert event.is_concluded() is False
 
 
 def test_migration_removes_abandoned_host_email_data(storage):
@@ -213,7 +249,6 @@ def test_clear_event_photos_collects_r2_targets(storage):
             "session_id": session.id,
             "event_id": event.id,
             "r2_target": target,
-            "upload_status": "complete",
         },
     )
     ok, basenames = storage.clear_event_photos(event.id)
@@ -287,8 +322,8 @@ def test_delete_event_removes_db_and_files(storage):
     assert event_dir.exists()
     ok, basenames = storage.delete_event(event.id)
     assert ok is True
+    # Two folder deletes, not one request or more for every strip.
     assert basenames == [
-        f"named-event-session:{event.id}:{session.id}:{event.r2_folder}:wedding-strip-00001",
         f"event:{event.id}",
         f"named-event:{event.id}:{event.r2_folder}",
     ]
@@ -305,9 +340,10 @@ def test_event_share_roundtrip(storage):
     updated = storage.set_event_share(event.id, "https://gallery.example/g/token", "token")
     assert updated.share_url == "https://gallery.example/g/token"
     assert updated.share_token == "token"
-    disabled = storage.set_event_share(event.id, None, None)
+    disabled = storage.set_event_share(event.id, None, None, "event-share:old")
     assert disabled.share_url is None
     assert disabled.share_token is None
+    assert storage.pending_r2_deletions() == ["event-share:old"]
 
 
 def test_corrupt_completed_session_is_terminal(storage):
@@ -318,12 +354,6 @@ def test_corrupt_completed_session_is_terminal(storage):
 
     assert storage.list_sessions_needing_upload() == []
     assert storage.get_session(session.id).upload_status == "corrupt"
-
-    with storage._connect() as conn:
-        conn.execute("UPDATE sessions SET created_at = ? WHERE id = ?", ("2020-01-01T00:00:00+00:00", session.id))
-    assert storage.prune_abandoned_sessions() == 1
-    assert storage.get_session(session.id) is None
-    assert not session_dir.exists()
 
 
 def test_valid_strip_resumes_without_source_photos(storage):
@@ -385,7 +415,8 @@ def test_failed_upload_uses_persistent_exponential_backoff(storage):
 
 def test_upload_summary_is_database_backed(storage):
     event = storage.create_event("Wedding", "2026-06-14", "classic")
-    storage.create_session(event.id)
+    storage.create_session(event.id)  # walked away before the strip: nothing to upload
+    storage.mark_session_finalized(storage.create_session(event.id).id)
     failed = storage.create_session(event.id)
     storage.update_session_upload(
         failed.id,
@@ -394,11 +425,7 @@ def test_upload_summary_is_database_backed(storage):
         increment_attempt=True,
     )
 
-    assert storage.upload_summary() == {
-        "pending": 1,
-        "failed": 1,
-        "last_error": "venue internet unavailable",
-    }
+    assert storage.upload_summary() == {"pending": 1, "failed": 1}
     refreshed = storage.get_session(failed.id)
     assert refreshed.upload_attempts == 1
     assert refreshed.upload_error == "venue internet unavailable"
@@ -419,17 +446,6 @@ def test_legacy_skipped_uploads_are_requeued_by_migration(storage):
     assert "not configured" in migrated.upload_error
 
 
-def test_new_event_avoids_folder_still_queued_for_cloud_deletion(storage):
-    old = storage.create_event("Party", "2026-11-14", "classic")
-    storage.create_session(old.id)
-    storage.delete_event(old.id)  # offline: the folder delete stays queued
-
-    new = storage.create_event("Party", "2026-11-14", "classic")
-
-    assert new.r2_folder != old.r2_folder
-    assert f"named-event:{old.id}:{new.r2_folder}" not in storage.pending_r2_deletions()
-
-
 def test_clearing_photos_does_not_rename_the_event_folder(storage):
     event = storage.create_event("Party", "2026-11-14", "classic")
     storage.create_session(event.id)
@@ -440,14 +456,130 @@ def test_clearing_photos_does_not_rename_the_event_folder(storage):
     assert updated.r2_folder == event.r2_folder
 
 
-def test_prune_keeps_a_good_strip_whose_upload_was_marked_corrupt(storage):
+@pytest.mark.parametrize("action", ["delete_event", "clear_event_photos", "delete_session"])
+def test_deleted_photos_stay_deleted_after_a_power_cut(storage, monkeypatch, action):
     event = storage.create_event("Wedding", "2026-06-14", "classic")
     session = storage.create_session(event.id)
-    strip = Path(session.local_path) / "strip.jpg"
-    strip.write_bytes(b"\xff\xd8strip\xff\xd9")
-    storage.update_session_upload(session.id, "corrupt", error="photo-2.jpg is broken")
-    with storage._connect() as conn:
-        conn.execute("UPDATE sessions SET created_at = ? WHERE id = ?", ("2020-01-01T00:00:00+00:00", session.id))
+    (Path(session.local_path) / "strip.jpg").write_bytes(b"guest photo")
 
-    assert storage.prune_abandoned_sessions() == 0
-    assert strip.exists()
+    with monkeypatch.context() as power_cut:
+        power_cut.setattr("engine.storage.shutil.rmtree", lambda *_args, **_kwargs: None)
+        getattr(storage, action)(session.id if action == "delete_session" else event.id)
+    storage.sweep_orphan_dirs()
+
+    assert list(storage.events_dir.parent.rglob("*.jpg")) == []
+
+
+def test_boot_removes_a_gallery_zip_cut_off_by_a_power_loss(storage):
+    event = storage.create_event("Wedding", "2026-06-14", "classic")
+    for name in ("download-all.zip", "download-all.zip.new"):
+        (storage.events_dir / event.id / name).write_bytes(b"guest photos")
+
+    storage.sweep_orphan_dirs()
+
+    assert list((storage.events_dir / event.id).iterdir()) == []
+
+
+def damage_page(db: Path, content: str) -> bytes:
+    """Zero the page holding this text, as a failing card can; return the damaged file."""
+    with sqlite3.connect(db) as conn:
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    conn.close()
+    data = bytearray(db.read_bytes())
+    start = data.index(content.encode()) // 4096 * 4096
+    data[start : start + 4096] = bytes(4096)
+    db.write_bytes(data)
+    return bytes(data)
+
+
+def test_damaged_database_page_loses_only_the_rows_on_it(storage):
+    event = storage.create_event("Wedding", "2026-06-14", "classic", line1="Sam")
+    sessions = [storage.create_session(event.id) for _ in range(120)]
+    for session in sessions:
+        (Path(session.local_path) / "strip.jpg").write_bytes(b"guest photo")
+    storage.delete_event(storage.create_event("Old", "2026-01-01", "classic").id)
+    deletions = storage.pending_r2_deletions()
+    half_erased = storage.create_event("Half erased", "2026-06-14", "classic")
+    with storage._connect() as conn:
+        conn.execute("UPDATE events SET ends_at = ends_at || char(0) WHERE id = ?", (half_erased.id,))
+    # Only the row itself holds the folder path, so this is not an index page.
+    damaged = damage_page(storage.db_path, sessions[60].local_path)
+
+    restarted = Storage(storage.db_path, storage.events_dir)
+
+    assert restarted.event_list_repaired is True
+    assert [item.line1 for item in restarted.list_events()] == ["Sam"]
+    assert restarted.pending_r2_deletions() == deletions
+    kept = {item.id for item in restarted.list_event_sessions(event.id)}
+    assert sessions[0].id in kept and sessions[-1].id in kept
+    assert sessions[60].id not in kept and len(kept) > 100
+    assert restarted.create_session(event.id).strip_number == 121
+    [backup] = storage.db_path.parent.glob("test.db.damaged-????????")
+    assert backup.read_bytes() == damaged
+    restarted.sweep_orphan_dirs()
+    assert len(list(storage.events_dir.parent.rglob("strip.jpg"))) == 120
+    assert Storage(storage.db_path, storage.events_dir).event_list_repaired is False
+
+
+@pytest.mark.parametrize("lost_page", ["SQLite format 3", "Sam & Alex"])
+def test_booth_starts_when_the_event_itself_is_unreadable(storage, lost_page):
+    event = storage.create_event("Wedding", "2026-06-14", "classic", line1="Sam & Alex")
+    session = storage.create_session(event.id)
+    (Path(session.local_path) / "strip.jpg").write_bytes(b"guest photo")
+    damaged = damage_page(storage.db_path, lost_page)
+
+    restarted = Storage(storage.db_path, storage.events_dir)
+    restarted.sweep_orphan_dirs()
+
+    assert restarted.event_list_repaired is True
+    assert restarted.list_events() == []
+    assert restarted.get_session(session.id) is None
+    [backup] = storage.db_path.parent.glob("test.db.damaged-????????")
+    assert backup.read_bytes() == damaged
+    assert len(list(storage.events_dir.parent.rglob("strip.jpg"))) == 1
+    assert restarted.create_event("Party", "2026-06-15", "classic")
+
+
+def test_booth_starts_when_the_damage_garbles_the_error_text(storage):
+    with sqlite3.connect(storage.db_path) as conn:
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    conn.close()
+    name = b"sessions_event_strip_number"
+    storage.db_path.write_bytes(storage.db_path.read_bytes().replace(name, b"\xff" * len(name), 1))
+
+    assert Storage(storage.db_path, storage.events_dir).event_list_repaired is True
+
+
+@pytest.mark.parametrize("garbage", ["00", "ff"])
+def test_a_garbled_photo_path_does_not_stop_the_booth(storage, garbage):
+    event = storage.create_event("Wedding", "2026-06-14", "classic")
+    storage.create_session(event.id)
+    with storage._connect() as conn:
+        conn.execute(f"UPDATE sessions SET local_path = CAST(x'{garbage}' AS TEXT)")
+
+    assert storage.reconcile_finalized_sessions() == 0
+    assert storage.list_sessions_needing_upload() == []
+    assert storage.delete_event(event.id)[0] is True
+
+
+def test_a_locked_database_is_not_treated_as_damaged(storage, monkeypatch):
+    def locked(_self):
+        with sqlite3.connect(storage.db_path, timeout=0) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            other = sqlite3.connect(storage.db_path, timeout=0)
+            other.execute("BEGIN IMMEDIATE")
+
+    monkeypatch.setattr(Storage, "_connect", locked)
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        Storage(storage.db_path, storage.events_dir)
+
+    assert list(storage.db_path.parent.glob("*.damaged-*")) == []
+
+
+def test_unreadable_meta_file_does_not_stop_the_booth(storage):
+    event = storage.create_event("Wedding", "2026-06-14", "classic")
+    session = storage.create_session(event.id)
+    storage.session_meta_path(session).write_bytes(b"\xff\xfe damaged")
+
+    assert storage.get_session_meta(session) == {}
+    assert storage.get_session_target(session.id).endswith(":wedding-strip-00001")

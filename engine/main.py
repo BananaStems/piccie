@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import logging
+import resource
 import threading
 from contextlib import asynccontextmanager
 from ipaddress import ip_address
 
+import uvicorn
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
+from uvicorn.protocols.http.auto import AutoHTTPProtocol
 
 from engine.api.routes import SETUP_LINK_INACTIVE, STUDIO_LINK_INACTIVE, router
 from engine.camera import CameraService
@@ -21,6 +25,7 @@ WEB_DIR = ROOT_DIR / "web"
 # Eight 3 MB template images, base64-encoded, plus the layer JSON.
 MAX_STUDIO_BODY_BYTES = 40 * 1024 * 1024
 MAX_SETUP_BODY_BYTES = 16 * 1024
+MAX_LAN_CONNECTIONS = 200
 
 
 class NoCacheStaticFiles(StaticFiles):
@@ -145,12 +150,52 @@ if WEB_DIR.exists():
     app.mount("/", NoCacheStaticFiles(directory=str(WEB_DIR), html=True), name="web")
 
 
-def run() -> None:
-    import uvicorn
+class LanLimitedProtocol(AutoHTTPProtocol):
+    """Keep venue Wi-Fi from using up the engine's file handles.
 
+    uvicorn never closes a connection that stays silent, and its own limit would
+    turn the kiosk away too. Here a new Wi-Fi connection pushes out the oldest.
+    """
+
+    lan: dict[LanLimitedProtocol, None] = {}
+
+    def connection_made(self, transport) -> None:
+        super().connection_made(transport)
+        if not _local_client(self.client[0] if self.client else ""):
+            self.lan[self] = None
+            if len(self.lan) > MAX_LAN_CONNECTIONS:
+                oldest = next(iter(self.lan))
+                del self.lan[oldest]
+                oldest.transport.abort()
+
+    def connection_lost(self, exc) -> None:
+        self.lan.pop(self, None)
+        super().connection_lost(exc)
+
+
+def _failed_request(record: logging.LogRecord) -> bool:
+    """Log only failed requests, and never the query: QR requests carry guest links."""
+    client, method, path, version, status = record.args
+    record.args = (client, method, path.partition("?")[0], version, status)
+    return status >= 400
+
+
+def run() -> None:
+    logging.getLogger("uvicorn.access").addFilter(_failed_request)
+    # A fast burst outruns the limit above, and picamera2 leaks a handle per failed open.
+    hard = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
+    resource.setrlimit(resource.RLIMIT_NOFILE, (min(hard, 16384), hard))
     # LAN binding is needed for the paired phone Studio. Middleware above keeps
     # capture, event, configuration, and gallery APIs loopback-only.
-    uvicorn.run("engine.main:app", host="0.0.0.0", port=8080, reload=False)
+    uvicorn.run(
+        "engine.main:app",
+        host="0.0.0.0",
+        port=8080,
+        reload=False,
+        http=LanLimitedProtocol,
+        # An open live preview never ends by itself and would block a restart.
+        timeout_graceful_shutdown=5,
+    )
 
 
 if __name__ == "__main__":

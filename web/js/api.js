@@ -98,6 +98,8 @@ export const api = {
     return result;
   },
   shutdown: () => request("/system/shutdown", { method: "POST" }),
+  getSystemUpdate: (check = false) => request(`/system/update${check ? "?check=1" : ""}`),
+  runSystemUpdate: (action) => request(`/system/update/${action}`, { method: "POST", timeoutMs: 40000 }),
   startSession: (eventId) =>
     request(`/events/${eventId}/sessions`, { method: "POST", timeoutMs: 20000 }),
   capture: (sessionId, index) =>

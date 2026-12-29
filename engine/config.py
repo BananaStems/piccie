@@ -64,11 +64,13 @@ class ConfigStore:
     def __init__(self, path: Path = CONFIG_PATH) -> None:
         self.path = path
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._started = False
 
     def load(self) -> AppConfig | None:
-        if not self.path.exists():
+        try:
+            raw = json.loads(self.path.read_text())
+        except FileNotFoundError:
             return None
-        raw = json.loads(self.path.read_text())
         return AppConfig(
             r2=self.r2_from_local(),
             wifi_ssid=raw.get("wifi_ssid"),
@@ -97,6 +99,10 @@ class ConfigStore:
         try:
             config = self.load()
         except Exception as exc:
+            # A failed read is not a damaged file: rebuilding it would erase the
+            # PIN. Only at start is an open booth better than no booth.
+            if self._started and isinstance(exc, OSError):
+                raise
             _log.warning(
                 "config.json unreadable (%s); rebuilding from local defaults",
                 type(exc).__name__,
@@ -112,6 +118,8 @@ class ConfigStore:
                 self.save(config)
             except OSError as exc:
                 _log.warning("could not persist config.json (%s); using in-memory config", exc)
+                return config
+        self._started = True
         return config
 
     def set_active_event(self, event_id: str | None) -> AppConfig:

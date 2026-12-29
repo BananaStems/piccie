@@ -28,6 +28,11 @@ _FILTER_KEYS = {
 PREVIEW_FRAME_TIMEOUT_SECONDS = float(os.environ.get("PICCIE_PREVIEW_FRAME_TIMEOUT_SECONDS", "5"))
 STILL_CAPTURE_TIMEOUT_SECONDS = float(os.environ.get("PICCIE_STILL_CAPTURE_TIMEOUT_SECONDS", "12"))
 MAX_PREVIEW_FAILURES = 3
+# A restarted engine can find the camera still busy for a few seconds. The
+# updater's health check waits 30 s for the first answer, so keep this short.
+CAMERA_OPEN_TRIES = 3
+CAMERA_OPEN_RETRY_SECONDS = 3
+CAMERA_RECHECK_SECONDS = 30
 
 
 def appliance_qemu() -> bool:
@@ -181,12 +186,16 @@ class PicameraBackend:
         self._preview_size = preview_size()
         self._still_size = still_size()
         self._picam = Picamera2()
-        config = self._picam.create_preview_configuration(
-            main={"size": self._still_size},
-            lores={"size": self._preview_size},
-        )
-        self._picam.configure(config)
-        self._picam.start()
+        try:
+            config = self._picam.create_preview_configuration(
+                main={"size": self._still_size},
+                lores={"size": self._preview_size},
+            )
+            self._picam.configure(config)
+            self._picam.start()
+        except Exception:
+            self._picam.close()  # or the next try finds the camera busy
+            raise
         # Controls (AF/AE/WB/ISP/NR) are applied by CameraService right after init
         # from the persisted CameraSettings, so the live Settings screen and a fresh
         # boot go through the exact same path.
@@ -222,47 +231,20 @@ class PicameraBackend:
                     ctrls["LensPosition"] = max(0.0, float(s.lens_position))
             except Exception:  # noqa: BLE001
                 pass
-        if want({"ae_constraint"}):
-            try:
-                ae = {
-                    "normal": controls.AeConstraintModeEnum.Normal,
-                    "highlight": controls.AeConstraintModeEnum.Highlight,
-                    "shadows": controls.AeConstraintModeEnum.Shadows,
-                }.get(s.ae_constraint)
-                if ae is not None:
-                    ctrls["AeConstraintMode"] = ae
-            except Exception:  # noqa: BLE001
-                pass
         if want({"exposure_value"}):
             ctrls["ExposureValue"] = max(-8.0, min(8.0, float(s.exposure_value)))
-        if want({"awb_mode", "colour_gain_r", "colour_gain_b"}):
+        if want({"awb_mode"}):
             try:
-                if s.awb_mode == "custom":
-                    ctrls["ColourGains"] = (
-                        max(0.0, float(s.colour_gain_r)),
-                        max(0.0, float(s.colour_gain_b)),
-                    )
-                else:
-                    awb = {
-                        "auto": controls.AwbModeEnum.Auto,
-                        "indoor": controls.AwbModeEnum.Indoor,
-                        "daylight": controls.AwbModeEnum.Daylight,
-                        "tungsten": controls.AwbModeEnum.Tungsten,
-                        "fluorescent": controls.AwbModeEnum.Fluorescent,
-                        "cloudy": controls.AwbModeEnum.Cloudy,
-                    }.get(s.awb_mode)
-                    if awb is not None:
-                        ctrls["AwbMode"] = awb
+                ctrls["AwbMode"] = {
+                    "auto": controls.AwbModeEnum.Auto,
+                    "indoor": controls.AwbModeEnum.Indoor,
+                    "daylight": controls.AwbModeEnum.Daylight,
+                    "tungsten": controls.AwbModeEnum.Tungsten,
+                    "fluorescent": controls.AwbModeEnum.Fluorescent,
+                    "cloudy": controls.AwbModeEnum.Cloudy,
+                }[s.awb_mode]
             except Exception:  # noqa: BLE001
                 pass
-        if want({"saturation"}):
-            ctrls["Saturation"] = max(0.0, min(2.0, float(s.saturation)))
-        if want({"contrast"}):
-            ctrls["Contrast"] = max(0.0, min(2.0, float(s.contrast)))
-        if want({"sharpness"}):
-            ctrls["Sharpness"] = max(0.0, min(4.0, float(s.sharpness)))
-        if want({"brightness"}):
-            ctrls["Brightness"] = max(-1.0, min(1.0, float(s.brightness)))
         if ctrls:
             try:
                 self._picam.set_controls(ctrls)
@@ -295,16 +277,9 @@ class PicameraBackend:
     def capture_still_jpeg(self) -> bytes:
         buf = io.BytesIO()
         self._picam.capture_file(buf, format="jpeg", wait=STILL_CAPTURE_TIMEOUT_SECONDS)
-        data = buf.getvalue()
-        if data:
-            return data
-        request = self._picam.capture_request(wait=STILL_CAPTURE_TIMEOUT_SECONDS)
-        try:
-            arr = request.make_array("main")
-            img = Image.fromarray(arr)
-            return _image_to_jpeg(img, capture_jpeg_quality())
-        finally:
-            request.release()
+        if not buf.getvalue():
+            raise RuntimeError("camera returned an empty photo")
+        return buf.getvalue()
 
     def close(self) -> None:
         self._picam.stop()
@@ -326,7 +301,6 @@ class CameraService:
         self._available = False
         self._frame_counter = 0
         self._latest_jpeg: bytes | None = None
-        self._latest_jpeg_ts = 0.0
         self._capture_pending = threading.Event()
         self._stop_event = threading.Event()
         self._preview_thread: threading.Thread | None = None
@@ -340,7 +314,7 @@ class CameraService:
         # Load persisted camera/filter settings and apply them.
         self._settings = CameraSettings.load()
         self.apply_settings(self._settings)
-        if self._available:
+        if self._available or self._mode == "picamera":
             self._start_preview_thread()
 
     def _init_camera(self) -> None:
@@ -357,12 +331,20 @@ class CameraService:
                 logger.error("Webcam init failed: %s", exc)
                 self._available = False
             return
+        for attempt in range(CAMERA_OPEN_TRIES):
+            if attempt:
+                time.sleep(CAMERA_OPEN_RETRY_SECONDS)
+            if self._open_picamera():
+                return
+
+    def _open_picamera(self) -> bool:
         try:
             self._picam = PicameraBackend()
-            self._available = True
         except Exception as exc:
-            logger.critical("Camera init failed; systemd will retry: %s", exc)
-            raise
+            logger.error("Camera init failed: %s", exc)
+            return False
+        self._available = True
+        return True
 
     @property
     def available(self) -> bool:
@@ -416,7 +398,8 @@ class CameraService:
 
     def reset_settings(self) -> CameraSettings:
         self.apply_settings(CameraSettings())
-        self._settings.save()
+        # Not save(): this also replaces a pending save of the old settings.
+        self._schedule_save()
         return self._settings
 
     def _prepare_preview_jpeg(self, img: Image.Image) -> bytes:
@@ -472,20 +455,25 @@ class CameraService:
 
     def _preview_loop(self) -> None:
         while not self._stop_event.is_set():
+            if not self._available:
+                # The booth started without its camera: use it once it answers.
+                if not self._stop_event.wait(CAMERA_RECHECK_SECONDS) and self._open_picamera():
+                    self.apply_settings(self._settings)
+                continue
             # Produce nothing while nobody is watching (idle admin/result screens) —
             # drops idle preview CPU to ~0 so the fanless Pi stays cool between
             # parties and keeps thermal headroom for the capture burst.
             with self._frame_cond:
                 while self._viewers == 0 and not self._stop_event.is_set():
+                    # The next guest must not see the last group's frame.
+                    self._latest_jpeg = None
                     self._frame_cond.wait(timeout=1.0)
             if self._stop_event.is_set():
                 break
-            if not self._available:
-                time.sleep(0.5)
-                continue
             if self._capture_pending.is_set():
                 time.sleep(0.005)
                 continue
+            started = time.monotonic()
             try:
                 with self._camera_lock:
                     if self._capture_pending.is_set():
@@ -493,7 +481,6 @@ class CameraService:
                     jpeg = self._capture_preview_jpeg()
                 with self._frame_cond:
                     self._latest_jpeg = jpeg
-                    self._latest_jpeg_ts = time.monotonic()
                     self._frame_seq += 1
                     self._frame_cond.notify_all()
                 self._preview_failures = 0
@@ -502,7 +489,8 @@ class CameraService:
                 logger.warning("Preview frame failed (%s/%s): %s", self._preview_failures, MAX_PREVIEW_FAILURES, exc)
                 if self._preview_failures >= MAX_PREVIEW_FAILURES:
                     self._restart_for_camera_failure("preview stream stalled")
-            time.sleep(self._preview_interval)
+            # Never zero: a settings change needs a gap to take the camera lock.
+            time.sleep(max(0.005, self._preview_interval - (time.monotonic() - started)))
 
     def capture_preview_frame(self) -> bytes:
         """Wait for one newly produced preview JPEG. The settings screen uses
@@ -536,10 +524,11 @@ class CameraService:
             jpeg = self._capture_preview_jpeg()
         with self._frame_lock:
             self._latest_jpeg = jpeg
-            self._latest_jpeg_ts = time.monotonic()
         return jpeg
 
     def capture_to_file(self, path: Path, label: str = "") -> None:
+        if not self._available:
+            raise RuntimeError("Camera unavailable")
         # Write the camera's hardware JPEG straight to disk. The strip composer
         # crops each photo to its slot, so cropping here would only decode +
         # re-encode the frame a second time per capture for no visible benefit.

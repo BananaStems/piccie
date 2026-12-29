@@ -11,6 +11,10 @@ const STRIP_W = 600;
 const STRIP_H = 1800;
 const FOOTER_TOP = 1320;
 const OVERLAY_TOP = 1220;
+const MIN_VISIBLE = 24;
+const MAX_BLEED_SIDE = 1200;
+const MAX_TEXT_H = STRIP_H - FOOTER_TOP;
+const MAX_FONT = 180;
 const MAX_LAYERS = 24;
 const MAX_IMAGES = 8;
 const MAX_IMAGE_BYTES = 2.8 * 1024 * 1024;
@@ -29,7 +33,6 @@ const ICONS = {
   text: '<path d="M5 7V5h14v2M9 19h6M12 5v14"/>',
   image: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.8"/><path d="m20.5 16-4.5-4.5-9 8"/>',
   shape: '<circle cx="8.5" cy="8.5" r="4.5"/><rect x="12" y="12" width="8.5" height="8.5" rx="1.8"/>',
-  resize: '<path d="M14 5h5v5M10 19H5v-5M19 5l-6 6M5 19l6-6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   alignLeft: '<path d="M4 6h16M4 10h10M4 14h16M4 18h10"/>',
@@ -70,6 +73,8 @@ const stage = document.getElementById("strip-stage");
 const shell = document.getElementById("strip-shell");
 const strip = document.getElementById("studio-strip");
 const layerRoot = document.getElementById("studio-layers");
+const selection = document.getElementById("studio-selection");
+const resizeHandle = selection.querySelector(".layer-resize-handle");
 const snapGuide = document.getElementById("snap-guide");
 const sheet = document.getElementById("studio-sheet");
 const sheetTitle = document.getElementById("sheet-title");
@@ -80,7 +85,7 @@ const canvasHint = document.getElementById("canvas-hint");
 const undoButton = document.getElementById("undo-edit");
 const redoButton = document.getElementById("redo-edit");
 const saveButton = document.getElementById("install-template");
-const phoneLayout = matchMedia("(max-width: 760px)");
+const phoneLayout = matchMedia("(max-width: 500px), (max-width: 760px) and (orientation: portrait)");
 const fontLinks = new Set();
 const pointers = new Map();
 
@@ -88,6 +93,7 @@ let scale = 0.25;
 let fitScale = scale;
 let viewMode = "footer";
 let sheetMode = null;
+let sheetKey = "";
 let selectedId = null;
 let templateName = "";
 let counter = 0;
@@ -118,8 +124,8 @@ function textLayer(source, x, y, w, h, fontSize = 48, font = "sans", fill = "#29
 function defaultLayers() {
   return [
     textLayer("line1", 55, 1372, 490, 84, 62, "playfair-display", "#29231e"),
-    textLayer("line2", 55, 1470, 490, 68, 36, "sans", "#756c63"),
-    textLayer("date", 160, 1590, 280, 52, 28, "sans", "#29231e"),
+    textLayer("line2", 55, 1470, 490, 68, 36, "dm-sans", "#756c63"),
+    textLayer("date", 160, 1590, 280, 52, 28, "dm-sans", "#29231e"),
   ];
 }
 function sampleText(layer) {
@@ -132,7 +138,7 @@ function layerName(layer) {
 }
 function selected() { return state.layers.find((layer) => layer.id === selectedId); }
 function fontName(fontId) {
-  if (fontId === "sans") return "Outfit";
+  if (fontId === "sans") return "Verdana"; // The booth prints DejaVu Sans, its close relative.
   if (fontId === "serif") return "Georgia";
   return state.fonts.find((font) => font.id === fontId)?.name || "Outfit";
 }
@@ -167,14 +173,15 @@ function resetHistory() {
   historyStates = [snapshot()];
   historyIndex = 0;
 }
-function commit() {
+function commit(replaceLast = false) {
   const next = snapshot();
-  if (next === historyStates[historyIndex]) return;
-  historyStates = historyStates.slice(0, historyIndex + 1);
+  if (next === historyStates[historyIndex]) return false;
+  historyStates = historyStates.slice(0, historyIndex + (replaceLast ? 0 : 1));
   historyStates.push(next);
   if (historyStates.length > 40) historyStates.shift();
   historyIndex = historyStates.length - 1;
   saveDraft();
+  return true;
 }
 function restoreHistory(index) {
   if (index < 0 || index >= historyStates.length) return;
@@ -231,13 +238,11 @@ function fitStrip(reset = false) {
   fitScale = nextFit;
   scale = wasFitted ? fitScale : Math.max(fitScale, Math.min(1, scale));
   sizeStrip();
-  requestAnimationFrame(() => {
-    if (wasFitted) {
-      stage.scrollLeft = 0;
-      stage.scrollTop = viewMode === "footer" ? stage.scrollHeight : 0;
-    }
-    revealSelected();
-  });
+  if (wasFitted) {
+    stage.scrollLeft = 0;
+    stage.scrollTop = viewMode === "footer" ? stage.scrollHeight : 0;
+  }
+  revealSelected();
 }
 function sizeStrip() {
   shell.style.width = `${STRIP_W * scale}px`;
@@ -252,16 +257,18 @@ function revealSelected() {
   const shellRect = shell.getBoundingClientRect();
   const margin = 28;
   const top = shellRect.top - stageRect.top + stage.scrollTop + layer.y * scale - margin;
-  const bottom = top + layer.h * scale + margin * 2;
+  const bottom = top + (Math.min(STRIP_H, layer.y + layer.h) - layer.y) * scale + margin * 2;
   if (top < stage.scrollTop) stage.scrollTop = top;
   else if (bottom > stage.scrollTop + stage.clientHeight) stage.scrollTop = bottom - stage.clientHeight;
-  const left = shellRect.left - stageRect.left + stage.scrollLeft + layer.x * scale - margin;
-  const right = left + layer.w * scale + margin * 2;
+  const visibleLeft = Math.max(0, layer.x);
+  const left = shellRect.left - stageRect.left + stage.scrollLeft + visibleLeft * scale - margin;
+  const right = left + (Math.min(STRIP_W, layer.x + layer.w) - visibleLeft) * scale + margin * 2;
   if (left < stage.scrollLeft) stage.scrollLeft = left;
   else if (right > stage.scrollLeft + stage.clientWidth) stage.scrollLeft = right - stage.clientWidth;
 }
 function setView(mode) {
   viewMode = mode;
+  strip.classList.toggle("is-full", mode === "full");
   document.getElementById("view-footer").setAttribute("aria-pressed", String(mode === "footer"));
   document.getElementById("view-full").setAttribute("aria-pressed", String(mode === "full"));
   fitStrip(true);
@@ -271,7 +278,7 @@ function pointCentre([a, b]) { return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
 
 stage.onpointerdown = (event) => {
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-  if (!event.target.closest(".studio-layer")) {
+  if (!event.target.closest(".studio-layer, .studio-selection")) {
     stage.setPointerCapture(event.pointerId);
     pan = { id: event.pointerId, x: event.clientX, y: event.clientY, left: stage.scrollLeft, top: stage.scrollTop };
     stageTap = { id: event.pointerId, x: event.clientX, y: event.clientY };
@@ -297,7 +304,7 @@ stage.onpointermove = (event) => {
     const rect = shell.getBoundingClientRect();
     stage.scrollLeft += rect.left + gesture.x * scale - centre.x;
     stage.scrollTop += rect.top + gesture.y * scale - centre.y;
-  } else if (pan?.id === event.pointerId && scale > fitScale) {
+  } else if (pan?.id === event.pointerId) {
     stage.scrollLeft = pan.left - (event.clientX - pan.x);
     stage.scrollTop = pan.top - (event.clientY - pan.y);
   }
@@ -324,34 +331,50 @@ function render() {
   renderSheet();
   renderChrome();
 }
+// The room variables keep the resize handle on the strip when an item runs off its edge.
+function layerBox(layer) {
+  return {
+    left: `${layer.x}px`, top: `${layer.y}px`, width: `${layer.w}px`, height: `${layer.h}px`,
+    "--room-right": `${STRIP_W - layer.x - layer.w}px`, "--room-bottom": `${STRIP_H - layer.y - layer.h}px`,
+  };
+}
+function place(element, layer) {
+  for (const [name, value] of Object.entries(layerBox(layer))) element.style.setProperty(name, value);
+}
 function layerStyle(layer) {
-  return `left:${layer.x}px;top:${layer.y}px;width:${layer.w}px;height:${layer.h}px`;
+  return Object.entries(layerBox(layer)).map(([name, value]) => `${name}:${value}`).join(";");
 }
 function renderCanvas() {
   strip.style.background = state.background;
-  const handle = `<span class="layer-resize-handle" aria-hidden="true">${icon("resize")}</span>`;
   layerRoot.innerHTML = state.layers.map((layer) => {
     const isSelected = layer.id === selectedId;
     const attrs = `type="button" class="studio-layer studio-layer-${layer.type}${isSelected ? " is-selected" : ""}" data-layer="${escapeHtml(layer.id)}" aria-pressed="${isSelected}"`;
-    const extra = isSelected ? handle : "";
     if (layer.type === "text") {
       const justify = { left: "flex-start", right: "flex-end" }[layer.align] || "center";
-      return `<button ${attrs} aria-label="${escapeHtml(layerName(layer))}" style="${layerStyle(layer)};font-family:'${escapeHtml(fontName(layer.font))}',sans-serif;font-size:${layer.font_size}px;color:${layer.fill};justify-content:${justify};text-transform:${layer.uppercase ? "uppercase" : "none"}">${sampleText(layer)}${extra}</button>`;
+      return `<button ${attrs} aria-label="${escapeHtml(layerName(layer))}" style="${layerStyle(layer)};font-family:'${escapeHtml(fontName(layer.font))}',sans-serif;font-size:${layer.font_size}px;color:${layer.fill};justify-content:${justify};text-transform:${layer.uppercase ? "uppercase" : "none"}">${sampleText(layer)}</button>`;
     }
     if (layer.type === "image") {
       const asset = state.assets.find((item) => item.id === layer.asset);
-      return `<button ${attrs} aria-label="${escapeHtml(layerName(layer))}" style="${layerStyle(layer)}"><img src="${asset?.data || ""}" alt="" />${extra}</button>`;
+      return `<button ${attrs} aria-label="${escapeHtml(layerName(layer))}" style="${layerStyle(layer)}"><img src="${asset?.data || ""}" alt="" /></button>`;
     }
-    return `<button ${attrs} aria-label="${escapeHtml(layerName(layer))}" style="${layerStyle(layer)};background:${layer.fill};border-radius:${layer.radius}px">${extra}</button>`;
+    return `<button ${attrs} aria-label="${escapeHtml(layerName(layer))}" style="${layerStyle(layer)};background:${layer.fill};border-radius:${layer.radius}px"></button>`;
   }).join("");
   loadFonts(state.fonts.filter((font) => state.layers.some((layer) => layer.font === font.id)));
+  placeSelection();
   bindDragging();
+}
+// The outline and handle float above every item, so an item sent to the back looks sent to the back.
+function placeSelection() {
+  const layer = selected();
+  selection.hidden = !layer;
+  if (layer) place(selection, layer);
 }
 // Live slider and colour-picker moves repaint one item, not every layer and its image data.
 function paintLayer(layer) {
   const element = layerRoot.querySelector(`[data-layer="${CSS.escape(layer.id)}"]`);
   if (!element) return;
-  Object.assign(element.style, { left: `${layer.x}px`, top: `${layer.y}px`, width: `${layer.w}px`, height: `${layer.h}px` });
+  place(element, layer);
+  if (layer.id === selectedId) place(selection, layer);
   if (layer.type === "text") Object.assign(element.style, { fontSize: `${layer.font_size}px`, color: layer.fill });
   if (layer.type === "shape") Object.assign(element.style, { background: layer.fill, borderRadius: `${layer.radius}px` });
 }
@@ -362,7 +385,8 @@ function renderChrome() {
     button.classList.toggle("is-active", active);
     button.setAttribute("aria-pressed", String(active));
   });
-  nameDisplay.textContent = templateName || "Untitled template";
+  renderFaintNote();
+  nameDisplay.textContent = templateName || "Untitled";
   nameDisplay.classList.toggle("is-placeholder", !templateName);
   canvasHint.textContent = selected() ? "Drag to move or resize" : "Tap an item to edit";
   undoButton.disabled = historyIndex <= 0;
@@ -376,12 +400,21 @@ function renderChrome() {
 
 /* Direct manipulation on the strip */
 
+// Images and shapes may run off the strip, as long as enough stays on it to grab
+// again. Text stays whole: it carries the names and the date.
+function maxSize(layer) {
+  return layer.type === "text" ? { w: STRIP_W, h: MAX_TEXT_H } : { w: MAX_BLEED_SIDE, h: MAX_BLEED_SIDE };
+}
 function clamp(layer) {
-  layer.w = Math.min(STRIP_W, Math.max(8, layer.w));
-  layer.h = Math.min(580, Math.max(8, layer.h));
-  layer.x = Math.min(STRIP_W - layer.w, Math.max(0, layer.x));
+  const max = maxSize(layer);
+  layer.w = Math.min(max.w, Math.max(8, layer.w));
+  layer.h = Math.min(max.h, Math.max(8, layer.h));
+  if (layer.type === "text") layer.font_size = Math.min(MAX_FONT, layer.font_size);
+  const visibleW = layer.type === "text" ? layer.w : Math.min(layer.w, MIN_VISIBLE);
+  const visibleH = layer.type === "text" ? layer.h : Math.min(layer.h, MIN_VISIBLE);
+  layer.x = Math.min(STRIP_W - visibleW, Math.max(visibleW - layer.w, layer.x));
   const top = layer.type === "image" ? OVERLAY_TOP : FOOTER_TOP;
-  layer.y = Math.min(STRIP_H - layer.h, Math.max(top, layer.y));
+  layer.y = Math.min(STRIP_H - visibleH, Math.max(top, layer.y));
 }
 function snap(value, targets, tolerance) {
   const target = targets.find((item) => Math.abs(item - value) <= tolerance);
@@ -391,72 +424,74 @@ function selectLayer(layerId) {
   selectedId = layerId;
   sheetMode = "edit";
   render();
+  revealSelected();
 }
 function bindDragging() {
   layerRoot.querySelectorAll(".studio-layer").forEach((element) => {
     // Keyboard activation (detail 0) selects; pointers go through the handlers below.
     element.onclick = (event) => { if (event.detail === 0) selectLayer(element.dataset.layer); };
     element.onpointerdown = (event) => {
-      event.preventDefault();
-      const layer = state.layers.find((item) => item.id === element.dataset.layer);
-      if (!layer) return;
-      const resizing = Boolean(event.target.closest(".layer-resize-handle"));
-      const start = { x: event.clientX, y: event.clientY, left: layer.x, top: layer.y, w: layer.w, h: layer.h, fontSize: layer.font_size };
-      let cancelled = false;
-      let moved = false;
-      element.setPointerCapture(event.pointerId);
-      element.onpointermove = (move) => {
-        if (pointers.size > 1) cancelled = true;
-        if (cancelled) return;
-        if (!moved && Math.hypot(move.clientX - start.x, move.clientY - start.y) < 4) return;
-        if (resizing) {
-          const widthRatio = (start.w + (move.clientX - start.x) / scale) / start.w;
-          const heightRatio = (start.h + (move.clientY - start.y) / scale) / start.h;
-          const minimum = Math.max(24 / start.w, 16 / start.h, layer.type === "text" ? 12 / start.fontSize : 0);
-          const maximum = Math.min(
-            (STRIP_W - start.left) / start.w,
-            (STRIP_H - start.top) / start.h,
-            580 / start.h,
-            layer.type === "text" ? 180 / start.fontSize : Infinity,
-          );
-          const factor = Math.max(minimum, Math.min(maximum, Math.max(widthRatio, heightRatio)));
-          layer.w = start.w * factor;
-          layer.h = start.h * factor;
-          if (layer.type === "text") layer.font_size = start.fontSize * factor;
-          moved = true;
-          element.style.width = `${layer.w}px`;
-          element.style.height = `${layer.h}px`;
-          if (layer.type === "text") element.style.fontSize = `${layer.font_size}px`;
-          return;
-        }
-        const tolerance = 10 / scale;
-        const centreX = (STRIP_W - layer.w) / 2;
-        layer.x = snap(start.left + (move.clientX - start.x) / scale, [0, centreX, STRIP_W - layer.w], tolerance);
-        layer.y = snap(start.top + (move.clientY - start.y) / scale, [layer.type === "image" ? OVERLAY_TOP : FOOTER_TOP, FOOTER_TOP, STRIP_H - layer.h], tolerance);
-        clamp(layer);
-        moved = true;
-        snapGuide.classList.toggle("is-visible", Math.abs(layer.x - centreX) < 0.5);
-        element.style.left = `${layer.x}px`;
-        element.style.top = `${layer.y}px`;
-      };
-      element.onpointerup = element.onpointercancel = (end) => {
-        element.onpointermove = null;
-        element.onpointerup = element.onpointercancel = null;
-        snapGuide.classList.remove("is-visible");
-        if (cancelled || end.type === "pointercancel") {
-          render();
-          return;
-        }
-        selectedId = layer.id;
-        if (moved) {
-          commit();
-          render();
-        } else {
-          selectLayer(layer.id);
-        }
-      };
+      // Dragging moves the selected item even where something lies on top of it; a tap picks the top one.
+      const box = selection.getBoundingClientRect();
+      const onSelected = selected() && event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
+      const tapped = state.layers.find((item) => item.id === element.dataset.layer);
+      if (tapped) trackDrag(element, event, onSelected ? selected() : tapped, false, tapped);
     };
   });
+}
+resizeHandle.onpointerdown = (event) => trackDrag(resizeHandle, event, selected(), true);
+function trackDrag(element, event, layer, resizing, tapped = layer) {
+  event.preventDefault();
+  const start = { ...layer };
+  const from = { x: event.clientX, y: event.clientY };
+  let cancelled = false;
+  let moved = false;
+  element.setPointerCapture(event.pointerId);
+  element.onpointermove = (move) => {
+    if (pointers.size > 1) cancelled = true;
+    if (cancelled) return;
+    // A shaky tap is still a tap.
+    if (!moved && Math.hypot(move.clientX - from.x, move.clientY - from.y) < 8) return;
+    moved = true;
+    const dx = (move.clientX - from.x) / scale;
+    const dy = (move.clientY - from.y) / scale;
+    if (resizing) {
+      const minimum = Math.max(24 / start.w, 16 / start.h, layer.type === "text" ? 12 / start.font_size : 0);
+      const maximum = layer.type === "text"
+        ? Math.min(growth(start), (STRIP_W - start.x) / start.w, (STRIP_H - start.y) / start.h)
+        : growth(start);
+      const factor = Math.max(minimum, Math.min(maximum, Math.max((start.w + dx) / start.w, (start.h + dy) / start.h)));
+      layer.w = start.w * factor;
+      layer.h = start.h * factor;
+      if (layer.type === "text") layer.font_size = start.font_size * factor;
+      if (layer.type === "shape") layer.radius = Math.min(MAX_BLEED_SIDE / 2, start.radius * factor);
+      // Shrinking an item that hangs off the left must not pull it off the strip.
+      layer.x = start.x;
+      clamp(layer);
+    } else {
+      const tolerance = 10 / scale;
+      const centreX = (STRIP_W - layer.w) / 2;
+      layer.x = snap(start.x + dx, [0, centreX, STRIP_W - layer.w], tolerance);
+      layer.y = snap(start.y + dy, [layer.type === "image" ? OVERLAY_TOP : FOOTER_TOP, FOOTER_TOP, STRIP_H - layer.h], tolerance);
+      clamp(layer);
+      snapGuide.classList.toggle("is-visible", Math.abs(layer.x - centreX) < 0.5);
+    }
+    paintLayer(layer);
+  };
+  element.onpointerup = element.onpointercancel = (end) => {
+    element.onpointermove = element.onpointerup = element.onpointercancel = null;
+    snapGuide.classList.remove("is-visible");
+    if (cancelled || end.type === "pointercancel") {
+      Object.assign(layer, start); // A pinch that began on an item leaves it where it was.
+      render();
+    } else if (moved) {
+      selectedId = layer.id;
+      commit();
+      render();
+    } else {
+      selectLayer(tapped.id);
+    }
+  };
 }
 layerRoot.onkeydown = (event) => {
   const layer = selected();
@@ -487,6 +522,22 @@ function setSheet(mode) {
 }
 function renderSheet() {
   if (sheetMode === "edit" && !selected()) sheetMode = null;
+  // Rebuilding the same panel keeps its scroll, its sideways lists and the focus.
+  const key = `${sheetMode} ${sheetMode === "edit" ? selectedId : ""}`;
+  const same = key === sheetKey;
+  sheetKey = key;
+  const top = same ? sheetContent.scrollTop : 0;
+  const rowsAt = same ? [...sheetContent.querySelectorAll(".swatches, .font-browser")].map((row) => row.scrollLeft) : [];
+  const focusAt = same ? [...sheetContent.querySelectorAll("button, input")].indexOf(document.activeElement) : -1;
+  renderSheetContent();
+  sheetContent.querySelectorAll(".swatches, .font-browser").forEach((row, index) => {
+    const current = row.querySelector('[aria-pressed="true"]');
+    row.scrollLeft = rowsAt[index] ?? (current ? current.offsetLeft - (row.clientWidth - current.offsetWidth) / 2 : 0);
+  });
+  sheetContent.scrollTop = top;
+  if (focusAt >= 0) sheetContent.querySelectorAll("button, input")[focusAt]?.focus({ preventScroll: true });
+}
+function renderSheetContent() {
   sheetTitle.textContent = sheetMode === "edit" ? layerName(selected()) : SHEET_TITLES[sheetMode] || "Template Studio";
   if (!sheetMode) {
     sheetContent.innerHTML = '<p class="sheet-empty">Tap anything on the strip to edit it, or add text, images and shapes from the bar below.</p>';
@@ -494,20 +545,86 @@ function renderSheet() {
   }
   ({ text: renderTextSheet, shapes: renderShapesSheet, design: renderDesignSheet, layers: renderLayersSheet, edit: renderEditSheet })[sheetMode]();
 }
-function swatchField(label, value, onPick) {
-  const known = SWATCHES.some(([hex]) => hex === value.toLowerCase());
+// Phones keep the colour picker open and send "change" for every colour touched, so
+// the panel must not be rebuilt here: that would shut the picker after one tap.
+function swatchField(label, value, paint) {
+  value = value.toLowerCase();
+  const presets = SWATCHES.map(([hex]) => hex);
+  // Colours already in this design, so a brand colour is mixed only once.
+  const used = [...new Set([state.background, ...state.layers.map((layer) => layer.fill)])]
+    .filter((hex) => hex && hex !== value && !presets.includes(hex)).map((hex) => [hex, `Used colour ${hex}`]);
   const html = `<div class="field"><span class="field-label">${label}</span><div class="swatches">
-    ${SWATCHES.map(([hex, name]) => `<button class="swatch" type="button" style="--swatch:${hex}" data-swatch="${hex}" aria-label="${name}" aria-pressed="${hex === value.toLowerCase()}"></button>`).join("")}
-    <label class="swatch swatch-custom${known ? "" : " is-current"}" ${known ? "" : `style="background:${value}"`}>${known ? icon("plus") : ""}<input type="color" value="${value}" aria-label="Custom colour"></label>
+    <label class="swatch swatch-custom">${icon("plus")}<input type="color" value="${value}" aria-label="Custom colour"></label>
+    ${[...used, ...SWATCHES].map(([hex, name]) => `<button class="swatch" type="button" style="--swatch:${hex}" data-swatch="${hex}" aria-label="${name}"></button>`).join("")}
   </div></div>`;
   return {
     html,
     bind(root) {
-      root.querySelectorAll("[data-swatch]").forEach((button) => { button.onclick = () => onPick(button.dataset.swatch, true); });
-      const custom = root.querySelector(".swatch-custom input");
-      custom.oninput = () => onPick(custom.value, false);
-      custom.onchange = () => onPick(custom.value, true);
+      const custom = root.querySelector(".swatch-custom");
+      const input = custom.querySelector("input");
+      const buttons = [...root.querySelectorAll("[data-swatch]")];
+      let sameVisit = false;
+      const show = (hex) => {
+        const known = buttons.some((button) => button.dataset.swatch === hex);
+        buttons.forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.swatch === hex)));
+        custom.classList.toggle("is-current", !known);
+        input.setAttribute("aria-label", known ? "Custom colour" : "Custom colour, selected");
+        // The last custom colour stays on its dot while presets are tried.
+        if (!known) custom.style.background = hex;
+        if (input.value !== hex) input.value = hex;
+      };
+      const pick = (hex) => { paint(hex); show(hex); renderChrome(); };
+      buttons.forEach((button) => {
+        button.onclick = () => { paint(button.dataset.swatch); commit(); show(button.dataset.swatch); renderChrome(); };
+      });
+      input.onclick = () => { sameVisit = false; };
+      input.oninput = () => pick(input.value);
+      input.onchange = () => {
+        paint(input.value);
+        sameVisit = commit(sameVisit) || sameVisit; // One visit to the picker is one undo step.
+        pick(input.value);
+      };
+      show(value);
     },
+  };
+}
+
+/* Text that would vanish on the strip */
+
+function luminance(hex) {
+  const [r, g, b] = [1, 3, 5].map((at) => {
+    const value = parseInt(hex.slice(at, at + 2), 16) / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+function contrast(a, b) {
+  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (light + 0.05) / (dark + 0.05);
+}
+// Text on top of a shape or image is judged by eye: only bare strip can be checked.
+function faintText() {
+  return state.layers.filter((layer, index) => {
+    if (layer.type !== "text" || contrast(layer.fill, state.background) >= 2) return false;
+    const x = layer.x + layer.w / 2;
+    const y = layer.y + layer.h / 2;
+    return !state.layers.slice(0, index).some((below) => below.type !== "text"
+      && x > below.x && x < below.x + below.w && y > below.y && y < below.y + below.h);
+  });
+}
+const FAINT_NOTE = '<div class="faint-note" id="faint-note" role="status" hidden><span></span><button class="action-button" type="button">Fix colour</button></div>';
+function renderFaintNote() {
+  const note = document.getElementById("faint-note");
+  if (!note) return;
+  const faint = faintText().filter((layer) => sheetMode !== "edit" || layer.id === selectedId);
+  note.hidden = !faint.length;
+  if (!faint.length) return;
+  note.querySelector("span").textContent = `${faint.map(layerName).join(" and ")} can't be seen on this strip colour.`;
+  note.querySelector("button").onclick = () => {
+    const readable = contrast("#ffffff", state.background) > contrast("#29231e", state.background) ? "#ffffff" : "#29231e";
+    faint.forEach((layer) => { layer.fill = readable; });
+    commit();
+    render();
   };
 }
 function sliderField(label, prop, min, max, value, unit = "px") {
@@ -537,15 +654,15 @@ function renderShapesSheet() {
   sheetContent.querySelectorAll("[data-graphic]").forEach((button) => { button.onclick = () => addGraphicPreset(button.dataset.graphic); });
 }
 function renderDesignSheet() {
-  const footer = swatchField("Footer colour", state.background, (hex, done) => {
+  const footer = swatchField("Strip colour", state.background, (hex) => {
     state.background = hex;
     strip.style.background = hex;
-    if (done) { commit(); render(); }
   });
   sheetContent.innerHTML = `<label class="field"><span class="field-label">Template name</span>
       <input class="text-input" id="template-name" maxlength="80" value="${escapeHtml(templateName)}" placeholder="For example, Sarah and James" autocomplete="off" enterkeyhint="done" aria-invalid="${nameInvalid}" aria-describedby="name-error"></label>
     <p class="field-error" id="name-error"${nameInvalid ? "" : " hidden"}>Give the template a name so you can find it on the booth.</p>
     ${footer.html}
+    ${FAINT_NOTE}
     <div class="sheet-divider"></div>
     ${confirmingReset
       ? `<div class="reset-confirm"><p>Start again from a blank footer? This clears the design on this phone. Templates already saved to the booth stay there.</p>
@@ -565,7 +682,11 @@ function renderDesignSheet() {
   };
   nameInput.onkeydown = (event) => { if (event.key === "Enter") nameInput.blur(); };
   const resetButton = document.getElementById("reset-template");
-  if (resetButton) resetButton.onclick = () => { confirmingReset = true; renderSheet(); };
+  if (resetButton) resetButton.onclick = () => {
+    confirmingReset = true;
+    renderSheet();
+    sheetContent.querySelector(".reset-confirm").scrollIntoView({ block: "nearest" });
+  };
   const cancel = document.getElementById("reset-cancel");
   if (cancel) cancel.onclick = () => { confirmingReset = false; renderSheet(); };
   const confirm = document.getElementById("reset-confirm");
@@ -574,18 +695,24 @@ function renderDesignSheet() {
 function renderLayersSheet() {
   const layer = selected();
   const index = state.layers.indexOf(layer);
-  sheetContent.innerHTML = `<p class="sheet-note">The top of the list sits in front.</p>
+  const picture = (item) => {
+    const asset = item.type === "image" && state.assets.find((candidate) => candidate.id === item.asset);
+    return asset ? `<img src="${asset.data}" alt="">` : icon(item.type);
+  };
+  sheetContent.innerHTML = `<div class="action-row layer-actions">
+      <button class="action-button" type="button" id="layer-edit"${layer ? "" : " disabled"}>Edit</button>
+      <button class="action-button" type="button" id="layer-down"${layer && index > 0 ? "" : " disabled"}>${icon("down")}Send back</button>
+      <button class="action-button" type="button" id="layer-up"${layer && index < state.layers.length - 1 ? "" : " disabled"}>${icon("up")}Forward</button>
+    </div>
+    <p class="sheet-note">${layer ? "The top of the list sits in front." : "Choose an item to edit it or change its order. The top of the list sits in front."}</p>
     <div class="option-list">${[...state.layers].reverse().map((item) => `
       <button class="option-row" type="button" data-select="${escapeHtml(item.id)}" aria-pressed="${item.id === selectedId}">
-        <span class="row-main"><span class="layer-icon">${icon(item.type)}</span><strong>${escapeHtml(layerName(item))}</strong></span>
-      </button>`).join("")}</div>
-    <div class="action-row">
-      <button class="action-button" type="button" id="layer-down"${layer && index > 0 ? "" : " disabled"}>${icon("down")}Send back</button>
-      <button class="action-button" type="button" id="layer-up"${layer && index < state.layers.length - 1 ? "" : " disabled"}>${icon("up")}Bring forward</button>
-    </div>`;
+        <span class="row-main"><span class="layer-icon">${picture(item)}</span><strong>${escapeHtml(layerName(item))}</strong></span>
+      </button>`).join("")}</div>`;
   sheetContent.querySelectorAll("[data-select]").forEach((button) => {
-    button.onclick = () => { selectedId = button.dataset.select; render(); };
+    button.onclick = () => { selectedId = button.dataset.select; render(); revealSelected(); };
   });
+  document.getElementById("layer-edit").onclick = () => selectLayer(selectedId);
   document.getElementById("layer-down").onclick = () => moveLayer(-1);
   document.getElementById("layer-up").onclick = () => moveLayer(1);
 }
@@ -596,21 +723,21 @@ function renderEditSheet() {
   if (layer.type === "text") {
     const field = TEXT_FIELDS.find((item) => item.source === layer.source);
     loadFonts(state.fonts);
-    fields += `<p class="sheet-note">Shows ${field ? field.detail.toLowerCase() : "event text"} on each strip.</p>`;
+    colour = swatchField("Colour", layer.fill, (hex) => { layer.fill = hex; paintLayer(layer); });
+    fields += colour.html + FAINT_NOTE;
     fields += `<div class="field"><span class="field-label">Font</span><div class="font-browser" role="group" aria-label="Fonts">${state.fonts.map((font) => `<button class="font-option" type="button" data-font="${escapeHtml(font.id)}" aria-pressed="${font.id === layer.font}" style="font-family:'${escapeHtml(fontName(font.id))}',sans-serif"><strong>Ag</strong><span>${escapeHtml(font.name)}</span></button>`).join("")}</div></div>`;
-    fields += sliderField("Size", "font_size", 12, 180, layer.font_size);
-    colour = swatchField("Colour", layer.fill, (hex, done) => updateLayer(layer, { fill: hex }, done));
-    fields += colour.html;
+    fields += sliderField("Size", "font_size", 12, Math.floor(layer.font_size * growth(layer)), layer.font_size);
     fields += `<div class="field-pair">${segmented("Align", "align", [["left", icon("alignLeft"), "Align left"], ["center", icon("alignCenter"), "Align centre"], ["right", icon("alignRight"), "Align right"]], layer.align)}
       ${segmented("Letters", "uppercase", [["false", "Aa", "As typed"], ["true", "AA", "All capitals"]], layer.uppercase)}</div>`;
+    fields += `<p class="sheet-note">Shows ${field ? field.detail.toLowerCase() : "event text"} on each strip.</p>`;
   } else if (layer.type === "shape") {
-    colour = swatchField("Colour", layer.fill, (hex, done) => updateLayer(layer, { fill: hex }, done));
+    colour = swatchField("Colour", layer.fill, (hex) => { layer.fill = hex; paintLayer(layer); });
     fields += colour.html;
-    fields += sliderField("Width", "w", 24, STRIP_W, layer.w);
-    fields += sliderField("Height", "h", 16, 480, layer.h);
-    fields += sliderField("Corners", "radius", 0, 100, layer.radius);
+    fields += sliderField("Width", "w", 24, MAX_BLEED_SIDE, layer.w);
+    fields += sliderField("Height", "h", 16, MAX_BLEED_SIDE, layer.h);
+    fields += sliderField("Roundness", "radius", 0, 100, roundness(layer) * 100, "%");
   } else {
-    fields += sliderField("Size", "image_w", 24, STRIP_W, layer.w);
+    fields += sliderField("Size", "image_w", 24, Math.floor(layer.w * growth(layer)), layer.w);
   }
   sheetContent.innerHTML = `${fields}<div class="action-row">
       <button class="action-button" type="button" id="centre-layer">${icon("centre")}Centre</button>
@@ -619,12 +746,12 @@ function renderEditSheet() {
     </div>`;
   colour?.bind(sheetContent);
   sheetContent.querySelectorAll("[data-font]").forEach((button) => {
-    button.onclick = () => updateLayer(layer, { font: button.dataset.font }, true);
+    button.onclick = () => updateLayer(layer, { font: button.dataset.font });
   });
   sheetContent.querySelectorAll("[data-segment]").forEach((button) => {
     button.onclick = () => {
       const value = button.dataset.segment === "uppercase" ? button.dataset.value === "true" : button.dataset.value;
-      updateLayer(layer, { [button.dataset.segment]: value }, true);
+      updateLayer(layer, { [button.dataset.segment]: value });
     };
   });
   sheetContent.querySelectorAll("[data-slider]").forEach((input) => {
@@ -632,27 +759,23 @@ function renderEditSheet() {
     input.oninput = () => {
       const prop = input.dataset.slider;
       resizeFromSlider(layer, prop, Number(input.value));
-      label.textContent = `${Math.round({ font_size: layer.font_size, image_w: layer.w }[prop] ?? layer[prop])} px`;
+      label.textContent = prop === "radius" ? `${input.value} %` : `${Math.round(prop === "image_w" ? layer.w : layer[prop])} px`;
       paintLayer(layer);
     };
     input.onchange = () => { commit(); renderChrome(); };
   });
-  document.getElementById("centre-layer").onclick = () => updateLayer(layer, { x: (STRIP_W - layer.w) / 2 }, true);
+  document.getElementById("centre-layer").onclick = () => updateLayer(layer, { x: (STRIP_W - layer.w) / 2 });
   document.getElementById("duplicate-layer").onclick = () => duplicateLayer(layer);
   document.getElementById("delete-layer").onclick = () => deleteLayer(layer);
 }
 
 /* Edits */
 
-function updateLayer(layer, patch, done) {
+function updateLayer(layer, patch) {
   Object.assign(layer, patch);
   clamp(layer);
-  if (done) {
-    commit();
-    render();
-  } else {
-    paintLayer(layer);
-  }
+  commit();
+  render();
 }
 // Text and image sliders scale around the item's centre so it stays where it was placed.
 function scaleAroundCentre(layer, factor) {
@@ -665,14 +788,22 @@ function scaleAroundCentre(layer, factor) {
   layer.y = cy - layer.h / 2;
   clamp(layer);
 }
+// How many times bigger an item can get before it hits its limit.
+function growth(layer) {
+  const max = maxSize(layer);
+  return Math.min(max.w / layer.w, max.h / layer.h, layer.type === "text" ? MAX_FONT / layer.font_size : Infinity);
+}
+// 1 is fully round, so a circle stays a circle at any size.
+function roundness(layer) { return Math.min(1, layer.radius / (Math.min(layer.w, layer.h) / 2)); }
 function resizeFromSlider(layer, prop, value) {
   if (prop === "font_size") {
-    const maximum = Math.min(STRIP_W / layer.w, 480 / layer.h, 180 / layer.font_size);
-    scaleAroundCentre(layer, Math.min(value / layer.font_size, maximum));
+    scaleAroundCentre(layer, Math.min(value / layer.font_size, growth(layer)));
   } else if (prop === "image_w") {
-    scaleAroundCentre(layer, Math.min(value / layer.w, STRIP_W / layer.w, 480 / layer.h));
+    scaleAroundCentre(layer, Math.min(value / layer.w, growth(layer)));
   } else {
-    layer[prop] = value;
+    const round = prop === "radius" ? value / 100 : roundness(layer);
+    if (prop !== "radius") layer[prop] = value;
+    layer.radius = round * Math.min(layer.w, layer.h) / 2;
     clamp(layer);
   }
 }
@@ -688,11 +819,14 @@ function canAddImage() {
   return false;
 }
 function addLayer(layer) {
-  state.layers.push(layer);
+  // New shapes and images go behind the words, so they never cover a name or date.
+  const firstText = state.layers.findIndex((item) => item.type === "text");
+  state.layers.splice(layer.type === "text" || firstText < 0 ? state.layers.length : firstText, 0, layer);
   selectedId = layer.id;
   sheetMode = "edit";
   commit();
   render();
+  revealSelected();
 }
 function addText(source) {
   const existing = state.layers.find((layer) => layer.type === "text" && layer.source === source);
@@ -708,7 +842,7 @@ function addBasicShape(kind) {
   addLayer({
     id: id("shape"), type: "shape", name: circle ? "Circle" : "Label",
     x: circle ? 225 : 150, y: 1450, w: circle ? 150 : 300, h: circle ? 150 : 90,
-    fill: "#c45c4a", radius: circle ? 100 : 18,
+    fill: "#c45c4a", radius: circle ? 75 : 18,
   });
 }
 function addGraphicPreset(presetId) {
@@ -779,6 +913,12 @@ function loadImage(src) {
     image.src = src;
   });
 }
+// Safari turns a cut-out saved on an iPhone (HEIC) into a JPEG before the page sees it,
+// with pure black where it was clear. Real photos almost never have pure black corners.
+function hasBlackCorners(context, width, height) {
+  const corners = [[0, 0], [width - 1, 0], [0, height - 1], [width - 1, height - 1]];
+  return corners.filter(([x, y]) => context.getImageData(x, y, 1, 1).data.slice(0, 3).every((value) => value < 4)).length >= 3;
+}
 // Phone photos are often 3-12 MB. The strip prints at 600 px wide, so shrink on
 // the phone instead of refusing the file.
 async function prepareImage(file) {
@@ -792,9 +932,13 @@ async function prepareImage(file) {
       const canvas = document.createElement("canvas");
       canvas.width = Math.max(1, Math.round(image.naturalWidth * ratio));
       canvas.height = Math.max(1, Math.round(image.naturalHeight * ratio));
-      canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+      const context = canvas.getContext("2d");
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
       const data = canvas.toDataURL(type, 0.9);
-      if (data.length * 0.75 <= MAX_IMAGE_BYTES) return { data, width: canvas.width, height: canvas.height };
+      if (data.length * 0.75 <= MAX_IMAGE_BYTES) {
+        const flattened = type === "image/jpeg" && hasBlackCorners(context, canvas.width, canvas.height);
+        return { data, width: canvas.width, height: canvas.height, flattened };
+      }
     }
     throw new Error("too large");
   } finally {
@@ -809,13 +953,18 @@ document.getElementById("studio-image").onchange = async (event) => {
   try {
     const prepared = await prepareImage(file);
     const asset = { id: id("asset"), data: prepared.data };
-    const w = 180;
-    const h = Math.min(300, Math.max(40, w * prepared.height / prepared.width));
+    const fit = Math.min(180 / prepared.width, 300 / prepared.height);
+    const w = prepared.width * fit;
+    const h = prepared.height * fit;
     const layer = { id: id("image"), type: "image", asset: asset.id, x: (STRIP_W - w) / 2, y: 1260, w, h };
     clamp(layer);
     state.assets.push(asset);
     addLayer(layer);
-    showStatus("Image added. Drag it into place.");
+    if (prepared.flattened) {
+      showStatus("Is that black background meant to be clear? iPhones fill it in. Delete this image and add it again: in the photo picker tap the three dots, then Options, then Current.", "error");
+    } else {
+      showStatus("Image added. Drag it into place.");
+    }
   } catch {
     showStatus("That file couldn't be used. Choose a photo or a PNG or JPEG image.", "error");
   }

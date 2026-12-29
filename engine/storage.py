@@ -6,17 +6,18 @@ import os
 import shutil
 import sqlite3
 import uuid
-from dataclasses import dataclass
+from collections.abc import Iterable
+from contextlib import closing
+from dataclasses import dataclass, fields
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from engine.atomicio import jpeg_is_intact, write_json_atomic
+from engine.atomicio import fsync_dir, jpeg_is_intact, write_json_atomic
 from engine.config import DATA_DIR
 from engine.paths import (
     r2_named_event_folder,
     r2_named_session_target,
     r2_named_strip_stem,
-    r2_session_target,
 )
 
 logger = logging.getLogger(__name__)
@@ -24,10 +25,7 @@ logger = logging.getLogger(__name__)
 DB_PATH = DATA_DIR / "piccie.db"
 EVENTS_DIR = DATA_DIR / "events"
 DISK_LOW_MB = int(os.environ.get("PICCIE_DISK_LOW_MB", "500"))
-# Written by data-fallback.service to tmpfs (/run always writable) when /data
-# fails its read/write test — used when /data itself is read-only and cannot
-# hold its own .DEGRADED marker.
-RUN_DEGRADED_MARKER = Path("/run/piccie.degraded")
+DELETED_PREFIX = ".deleted-"
 
 
 def disk_free_mb() -> int:
@@ -43,11 +41,6 @@ def data_degraded() -> bool:
     """True if /data is missing/read-only and the appliance fell back to a
     volatile tmpfs (set by data-fallback.service). Photos won't persist."""
     if (DATA_DIR / ".DEGRADED").exists():
-        return True
-    # /run marker: set by data-fallback.service when /data is present but READ-
-    # ONLY (errors=remount-ro fired). A ro /data cannot hold its own .DEGRADED,
-    # so the fallback writes it to tmpfs instead.
-    if RUN_DEGRADED_MARKER.exists():
         return True
     if str(DATA_DIR) == "/data":
         # Must be its own partition. A plain directory (no mount) means writes
@@ -79,7 +72,11 @@ class Event:
         return self.line1 or self.name
 
     def launch_until(self) -> datetime:
-        return datetime.fromisoformat(self.ends_at) + timedelta(hours=24)
+        ends_at = datetime.fromisoformat(self.ends_at)
+        try:
+            return ends_at + timedelta(hours=24)
+        except OverflowError:  # 31/12/9999, typed to mean "never"
+            return ends_at
 
     def is_concluded(self, now: datetime | None = None) -> bool:
         deadline = self.launch_until()
@@ -114,17 +111,67 @@ class Storage:
         self.events_dir = events_dir
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.events_dir.mkdir(parents=True, exist_ok=True)
+        self.event_list_repaired = self._is_damaged()
+        if self.event_list_repaired:
+            self._replace_damaged_db()
         self._init_db()
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
+        # One garbled word on a failing card must not stop every read; quick_check misses it.
+        conn.text_factory = lambda raw: raw.decode(errors="replace")
         # Power-loss safety on a yank-to-shutdown appliance: WAL + full fsync.
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=FULL")
         conn.execute("PRAGMA wal_autocheckpoint=256")
         conn.execute("PRAGMA busy_timeout=5000")
         return conn
+
+    def _is_damaged(self) -> bool:
+        try:
+            with closing(self._connect()) as conn:
+                return conn.execute("PRAGMA quick_check").fetchone()[0] != "ok"
+        except sqlite3.OperationalError as exc:
+            # An unreadable card sector is damage; locked, full or read-only is not.
+            if exc.sqlite_errorcode != sqlite3.SQLITE_IOERR_CORRUPTFS:
+                raise
+            return True
+        except (sqlite3.DatabaseError, UnicodeDecodeError):  # the error text can be garbage too
+            return True
+
+    def _replace_damaged_db(self) -> None:
+        """Keep the damaged file for a later rescue; go on with the rows it still gives up."""
+        kept = f"{self.db_path}.damaged-{uuid.uuid4().hex[:8]}"
+        # The newest rows can still be in -wal, so it must keep the same name as its database.
+        for suffix in ("-wal", "-shm", ""):
+            if os.path.exists(f"{self.db_path}{suffix}"):
+                os.replace(f"{self.db_path}{suffix}", f"{kept}{suffix}")
+        logger.error("Event list damaged; kept as %s and rebuilt from its readable rows", kept)
+        self._init_db()
+        # shortcut: power lost during this copy leaves an empty list and the kept file; build
+        # the new database under another name first if that ever happens.
+        with self._connect() as conn:
+            for table in ("events", "sessions", "r2_deletions"):
+                known = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+                # A damaged page ends a scan, so read from both ends to lose only that page.
+                for order in ("ASC", "DESC"):
+                    try:
+                        with closing(sqlite3.connect(kept)) as old:
+                            old.row_factory = sqlite3.Row
+                            for row in old.execute(f"SELECT * FROM {table} ORDER BY rowid {order}"):
+                                if any("\0" in str(value) for value in row):
+                                    continue  # half-erased: one broken date hides every event
+                                names = [name for name in row.keys() if name in known]
+                                conn.execute(
+                                    f"INSERT OR IGNORE INTO {table} ({', '.join(names)}) "
+                                    f"VALUES ({', '.join('?' * len(names))})",
+                                    [row[name] for name in names],
+                                )
+                    except (sqlite3.DatabaseError, UnicodeDecodeError) as exc:
+                        logger.warning("Damaged event list: %s stopped with %s", table, exc)
+            # Nothing can show or clear a strip whose event is gone; the sweep keeps its photos.
+            conn.execute("DELETE FROM sessions WHERE event_id NOT IN (SELECT id FROM events)")
 
     def _init_db(self) -> None:
         with self._connect() as conn:
@@ -185,26 +232,13 @@ class Storage:
             conn.execute(
                 "ALTER TABLE events ADD COLUMN next_strip_number INTEGER NOT NULL DEFAULT 1"
             )
-        used_folders = {
-            row[0]
-            for row in conn.execute(
-                "SELECT r2_folder FROM events WHERE r2_folder != ''"
-            )
-        }
         for row in conn.execute(
-            "SELECT id, name, date FROM events WHERE r2_folder = '' ORDER BY created_at, id"
+            "SELECT id, name, date FROM events WHERE r2_folder = ''"
         ).fetchall():
-            base = r2_named_event_folder(row["name"], row["date"])
-            folder = base
-            suffix = 2
-            while folder in used_folders:
-                folder = f"{base}-{suffix}"
-                suffix += 1
             conn.execute(
                 "UPDATE events SET r2_folder = ? WHERE id = ?",
-                (folder, row["id"]),
+                (self._r2_folder(row["id"], row["name"], row["date"]), row["id"]),
             )
-            used_folders.add(folder)
         # The abandoned scheduled-email prototype briefly stored host addresses.
         # Sharing no longer needs them, so remove any retained personal data.
         if "host_email" in cols:
@@ -309,8 +343,8 @@ class Storage:
         ends_at = ends_at or f"{date}T23:59:00"
         event_dir = self.events_dir / event_id
         event_dir.mkdir(parents=True, exist_ok=True)
+        r2_folder = self._r2_folder(event_id, name, date)
         with self._connect() as conn:
-            r2_folder = self._available_r2_folder(conn, name, date)
             conn.execute(
                 """
                 INSERT INTO events (id, name, line1, line2, date, ends_at, date_separator, template_id, photo_count, r2_folder, created_at)
@@ -332,32 +366,9 @@ class Storage:
         )
 
     @staticmethod
-    def _available_r2_folder(
-        conn: sqlite3.Connection,
-        name: str,
-        date: str,
-        *,
-        exclude_event_id: str | None = None,
-    ) -> str:
-        base = r2_named_event_folder(name, date)
-        candidate = base
-        suffix = 2
-        # A folder still queued for cloud deletion is taken too: reusing it would
-        # let the queued delete of an old event wipe the new event's uploads.
-        while conn.execute(
-            """
-            SELECT 1 FROM events WHERE r2_folder = :folder AND id != :own
-            UNION ALL
-            SELECT 1 FROM r2_deletions
-            WHERE (basename LIKE 'named-event%:' || :folder
-                   OR basename LIKE 'named-event-session:%:' || :folder || ':%')
-              AND basename NOT LIKE '%:' || :own || ':%'
-            """,
-            {"folder": candidate, "own": exclude_event_id or ""},
-        ).fetchone():
-            candidate = f"{base}-{suffix}"
-            suffix += 1
-        return candidate
+    def _r2_folder(event_id: str, name: str, date: str) -> str:
+        # The same event typed in again on a new card must not overwrite the old card's photos.
+        return f"{r2_named_event_folder(name, date)}-{event_id[:8]}"
 
     def create_session(self, event_id: str) -> Session:
         session_id = str(uuid.uuid4())
@@ -457,24 +468,16 @@ class Storage:
                     """
                     SELECT upload_status, COUNT(*) AS count
                     FROM sessions
+                    -- Without a finished strip there is nothing to upload.
+                    WHERE finalized_at IS NOT NULL OR upload_status != 'pending'
                     GROUP BY upload_status
                     """
                 )
             }
-            latest_error = conn.execute(
-                """
-                SELECT upload_error
-                FROM sessions
-                WHERE upload_error IS NOT NULL AND upload_error != ''
-                ORDER BY upload_updated_at DESC, created_at DESC
-                LIMIT 1
-                """
-            ).fetchone()
         pending = sum(counts.get(status, 0) for status in ("pending", "uploading"))
         return {
             "pending": pending,
             "failed": counts.get("failed", 0) + counts.get("corrupt", 0),
-            "last_error": latest_error["upload_error"] if latest_error else None,
         }
 
     def update_event(
@@ -494,15 +497,10 @@ class Storage:
             return None
         resolved_template_id = template_id or event.template_id
         resolved_ends_at = ends_at or event.ends_at
+        r2_folder = event.r2_folder
+        if event.photo_count == 0 and not event.share_url:
+            r2_folder = self._r2_folder(event_id, name, date)
         with self._connect() as conn:
-            r2_folder = event.r2_folder
-            if event.photo_count == 0 and not event.share_url:
-                r2_folder = self._available_r2_folder(
-                    conn,
-                    name,
-                    date,
-                    exclude_event_id=event_id,
-                )
             conn.execute(
                 """
                 UPDATE events
@@ -542,12 +540,15 @@ class Storage:
         event_id: str,
         share_url: str | None,
         share_token: str | None,
+        *obsolete: str,
     ) -> Event | None:
+        """Save the link and queue the cloud files it replaces, both or neither."""
         with self._connect() as conn:
             conn.execute(
                 "UPDATE events SET share_url = ?, share_token = ? WHERE id = ?",
                 (share_url, share_token, event_id),
             )
+            self._record_r2_deletions(conn, obsolete)
         event = self.get_event(event_id)
         if not event:
             return None
@@ -573,7 +574,7 @@ class Storage:
             # Tombstone each cleared strip, never the whole sessions/ prefix:
             # strips guests take after the clear must survive a deletion that is
             # still waiting for Wi-Fi.
-            targets = self._collect_r2_targets(session_rows)
+            targets = [self._r2_target_for_session_row(row) for row in session_rows]
             targets.append(f"event-archive:{event_id}")
             targets.append(f"named-event-archive:{event_id}:{row['r2_folder']}")
             if row["share_token"]:
@@ -590,13 +591,8 @@ class Storage:
                 """,
                 (event_id,),
             )
-        for session_row in session_rows:
-            session_dir = Path(session_row["local_path"])
-            if session_dir.exists():
-                shutil.rmtree(session_dir, ignore_errors=True)
-        sessions_dir = self.events_dir / event_id / "sessions"
-        if sessions_dir.exists():
-            shutil.rmtree(sessions_dir, ignore_errors=True)
+            doomed = self._mark_deleted(self.events_dir / event_id / "sessions")
+        shutil.rmtree(doomed, ignore_errors=True)
         (self.events_dir / event_id / "download-all.zip").unlink(missing_ok=True)
         return True, targets
 
@@ -607,8 +603,7 @@ class Storage:
                 """
                 SELECT sessions.id, sessions.event_id, sessions.local_path,
                        sessions.finalized_at, sessions.strip_number,
-                       events.name, events.r2_folder,
-                       events.share_url, events.share_token
+                       events.name, events.r2_folder, events.share_token
                 FROM sessions
                 JOIN events ON events.id = sessions.event_id
                 WHERE sessions.id = ?
@@ -620,11 +615,9 @@ class Storage:
 
             event_id = row["event_id"]
             targets = [self._r2_target_for_session_row(row)]
-            if row["share_url"] or row["share_token"]:
-                targets.append(f"event-archive:{event_id}")
-                targets.append(
-                    f"named-event-archive:{event_id}:{row['r2_folder']}"
-                )
+            # Even without a live link: Disable or a failed publish can leave the ZIP behind.
+            targets.append(f"event-archive:{event_id}")
+            targets.append(f"named-event-archive:{event_id}:{row['r2_folder']}")
             if row["share_token"]:
                 targets.append(f"event-share:{event_id}:{row['share_token']}")
             self._record_r2_deletions(conn, targets)
@@ -645,10 +638,9 @@ class Storage:
                     "UPDATE events SET share_url = NULL, share_token = NULL WHERE id = ?",
                     (event_id,),
                 )
+            doomed = self._mark_deleted(Path(row["local_path"]))
 
-        session_dir = Path(row["local_path"])
-        if session_dir.exists():
-            shutil.rmtree(session_dir, ignore_errors=True)
+        shutil.rmtree(doomed, ignore_errors=True)
         (self.events_dir / event_id / "download-all.zip").unlink(missing_ok=True)
         return True, targets
 
@@ -659,56 +651,37 @@ class Storage:
             ).fetchone()
             if not row:
                 return False, []
-            session_rows = conn.execute(
-                """
-                SELECT sessions.id, sessions.event_id, sessions.local_path,
-                       sessions.strip_number, events.name, events.r2_folder
-                FROM sessions JOIN events ON events.id = sessions.event_id
-                WHERE sessions.event_id = ?
-                """,
-                (event_id,),
-            ).fetchall()
-            targets = self._collect_r2_targets(session_rows)
-            targets.append(f"event:{event_id}")
-            targets.append(f"named-event:{event_id}:{row['r2_folder']}")
+            # These two folders hold every strip of the event.
+            targets = [f"event:{event_id}", f"named-event:{event_id}:{row['r2_folder']}"]
             self._record_r2_deletions(conn, targets)
             conn.execute("DELETE FROM sessions WHERE event_id = ?", (event_id,))
             conn.execute("DELETE FROM events WHERE id = ?", (event_id,))
-        event_dir = self.events_dir / event_id
-        if event_dir.exists():
-            shutil.rmtree(event_dir)
+            doomed = self._mark_deleted(self.events_dir / event_id)
+        shutil.rmtree(doomed, ignore_errors=True)
         return True, targets
 
-    def _collect_r2_targets(self, session_rows: list[sqlite3.Row]) -> list[str]:
-        targets = [self._r2_target_for_session_row(row) for row in session_rows]
-        return list(dict.fromkeys(targets))
+    def _mark_deleted(self, folder: Path) -> Path:
+        """Rename a folder before its rows go, so a power cut cannot bring the photos back."""
+        doomed = self.events_dir / f"{DELETED_PREFIX}{uuid.uuid4().hex}"
+        if folder.exists():
+            os.replace(folder, doomed)
+            fsync_dir(self.events_dir)
+        return doomed
+
+    def _r2_target_for_session_row(self, row: sqlite3.Row) -> str:
+        return self._read_meta(row["local_path"]).get("r2_target") or r2_named_session_target(
+            row["event_id"],
+            row["id"],
+            row["r2_folder"],
+            r2_named_strip_stem(row["name"], row["strip_number"]),
+        )
+
+    def queue_r2_deletion(self, target: str) -> None:
+        with self._connect() as conn:
+            self._record_r2_deletions(conn, [target])
 
     @staticmethod
-    def _r2_target_for_session_row(session_row: sqlite3.Row) -> str:
-        keys = session_row.keys()
-        if "local_path" in keys:
-            try:
-                meta = json.loads(
-                    (Path(session_row["local_path"]) / "meta.json").read_text()
-                )
-                if meta.get("r2_target"):
-                    return meta["r2_target"]
-            except (OSError, json.JSONDecodeError):
-                pass
-        if all(key in keys for key in ("r2_folder", "name", "strip_number")):
-            return r2_named_session_target(
-                session_row["event_id"],
-                session_row["id"],
-                session_row["r2_folder"],
-                r2_named_strip_stem(
-                    session_row["name"],
-                    int(session_row["strip_number"]),
-                ),
-            )
-        return r2_session_target(session_row["event_id"], session_row["id"])
-
-    @staticmethod
-    def _record_r2_deletions(conn: sqlite3.Connection, targets: list[str]) -> None:
+    def _record_r2_deletions(conn: sqlite3.Connection, targets: Iterable[str]) -> None:
         created_at = datetime.now(timezone.utc).isoformat()
         conn.executemany(
             "INSERT OR IGNORE INTO r2_deletions (basename, created_at) VALUES (?, ?)",
@@ -818,12 +791,13 @@ class Storage:
         return meta
 
     def get_session_meta(self, session: Session) -> dict:
-        path = self.session_meta_path(session)
-        if not path.exists():
-            return {}
+        return self._read_meta(session.local_path)
+
+    @staticmethod
+    def _read_meta(session_dir: str) -> dict:
         try:
-            return json.loads(path.read_text())
-        except (OSError, json.JSONDecodeError):
+            return json.loads((Path(session_dir) / "meta.json").read_text())
+        except (OSError, ValueError):  # missing, or damaged by the card
             return {}
 
     def list_sessions_needing_upload(
@@ -877,24 +851,24 @@ class Storage:
         return sessions
 
     def get_session_target(self, session_id: str) -> str | None:
-        """Return the R2 deletion target fixed when the session was finalized."""
-        session = self.get_session(session_id)
-        if not session:
-            return None
-        meta_path = self.session_meta_path(session)
-        if not meta_path.exists():
-            return None
-        try:
-            meta = json.loads(meta_path.read_text())
-        except (OSError, json.JSONDecodeError):
-            return None
-        return meta.get("r2_target")
+        """Where the session lives in R2, or None once it or its event is deleted."""
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT sessions.id, sessions.event_id, sessions.local_path,
+                       sessions.strip_number, events.name, events.r2_folder
+                FROM sessions JOIN events ON events.id = sessions.event_id
+                WHERE sessions.id = ?
+                """,
+                (session_id,),
+            ).fetchone()
+        return self._r2_target_for_session_row(row) if row else None
 
     def sweep_orphan_dirs(self) -> int:
         """Quarantine directories missing a DB row; never destroy guest photos.
 
-        A missing/rebuilt database is indistinguishable from a directory left
-        behind by an interrupted delete, so automatic removal is unsafe.
+        Their rows can be lost with a damaged database. An interrupted delete is
+        recognised by its folder name and finished here.
         """
         if not self.events_dir.exists():
             return 0
@@ -916,9 +890,15 @@ class Storage:
         for event_dir in self.events_dir.iterdir():
             if not event_dir.is_dir():
                 continue
+            if event_dir.name.startswith(DELETED_PREFIX):
+                shutil.rmtree(event_dir, ignore_errors=True)
+                continue
             if event_dir.name not in event_ids:
                 quarantine(event_dir)
                 continue
+            # Nothing is being shared at boot: a ZIP here was cut off by a power loss.
+            for archive in event_dir.glob("download-all.zip*"):
+                archive.unlink()
             sessions_dir = event_dir / "sessions"
             if not sessions_dir.exists():
                 continue
@@ -933,71 +913,10 @@ class Storage:
             )
         return quarantined
 
-    def prune_abandoned_sessions(self, max_age_hours: int = 24) -> int:
-        cutoff = datetime.now(timezone.utc) - timedelta(hours=max_age_hours)
-        removed = 0
-        with self._connect() as conn:
-            rows = conn.execute("SELECT * FROM sessions").fetchall()
-        for row in rows:
-            session = self._row_to_session(row)
-            session_dir = Path(session.local_path)
-            # A good strip is a guest's photo even when its upload was marked corrupt.
-            if jpeg_is_intact(session_dir / "strip.jpg"):
-                continue
-            try:
-                created = datetime.fromisoformat(session.created_at)
-            except ValueError:
-                continue
-            if created.tzinfo is None:
-                created = created.replace(tzinfo=timezone.utc)
-            if created > cutoff:
-                continue
-            with self._connect() as conn:
-                conn.execute("DELETE FROM sessions WHERE id = ?", (session.id,))
-            if session_dir.exists():
-                shutil.rmtree(session_dir, ignore_errors=True)
-            removed += 1
-        if removed:
-            logger.info("Pruned %s abandoned session(s)", removed)
-        return removed
-
     @staticmethod
     def _row_to_event(row: sqlite3.Row) -> Event:
-        keys = row.keys()
-        return Event(
-            id=row["id"],
-            name=row["name"],
-            line1=row["line1"] if "line1" in keys else "",
-            line2=row["line2"] if "line2" in keys else "",
-            date=row["date"],
-            ends_at=(row["ends_at"] if "ends_at" in keys else "") or f"{row['date']}T23:59:00",
-            date_separator=row["date_separator"] if "date_separator" in keys else "/",
-            template_id=row["template_id"],
-            photo_count=row["photo_count"],
-            share_url=row["share_url"] if "share_url" in keys else None,
-            share_token=row["share_token"] if "share_token" in keys else None,
-            r2_folder=row["r2_folder"] if "r2_folder" in keys else "",
-        )
+        return Event(**{field.name: row[field.name] for field in fields(Event)})
 
     @staticmethod
     def _row_to_session(row: sqlite3.Row) -> Session:
-        keys = row.keys()
-        return Session(
-            id=row["id"],
-            event_id=row["event_id"],
-            created_at=row["created_at"],
-            r2_strip_url=row["r2_strip_url"],
-            local_path=row["local_path"],
-            upload_status=row["upload_status"],
-            upload_error=row["upload_error"] if "upload_error" in keys else None,
-            upload_attempts=row["upload_attempts"] if "upload_attempts" in keys else 0,
-            upload_updated_at=(
-                row["upload_updated_at"] if "upload_updated_at" in keys else None
-            ),
-            finalized_at=row["finalized_at"] if "finalized_at" in keys else None,
-            strip_number=(
-                int(row["strip_number"])
-                if "strip_number" in keys and row["strip_number"] is not None
-                else 0
-            ),
-        )
+        return Session(**{field.name: row[field.name] for field in fields(Session)})

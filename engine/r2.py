@@ -199,11 +199,10 @@ class R2Uploader:
         event_name: str,
         event_date: str,
         archive_path: Path,
-        previous_token: str | None = None,
+        token: str,
         event_folder: str | None = None,
         on_progress: Callable[[int], None] | None = None,
-    ) -> tuple[str, str]:
-        token = f"{event_id}.{secrets.token_urlsafe(32)}"
+    ) -> str:
         archive_key = (
             r2_named_event_archive_key(event_folder)
             if event_folder
@@ -234,23 +233,19 @@ class R2Uploader:
                 content_type="text/html; charset=utf-8",
                 bucket=self.config.public_bucket,
             )
-            url = self.public_url(share_key)
-        else:
-            gallery_key = r2_event_gallery_key(event_id, token)
-            self._upload_bytes(
-                self._gallery_html(
-                    event_name,
-                    event_date,
-                    [self.download_url(key) for key in strip_keys],
-                    self.download_url(archive_key),
-                ),
-                gallery_key,
-                content_type="text/html; charset=utf-8",
-            )
-            url = self.download_url(gallery_key)
-        if previous_token:
-            self.disable_share(event_id, previous_token)
-        return url, token
+            return self.public_url(share_key)
+        gallery_key = r2_event_gallery_key(event_id, token)
+        self._upload_bytes(
+            self._gallery_html(
+                event_name,
+                event_date,
+                [self.download_url(key) for key in strip_keys],
+                self.download_url(archive_key),
+            ),
+            gallery_key,
+            content_type="text/html; charset=utf-8",
+        )
+        return self.download_url(gallery_key)
 
     def disable_share(self, event_id: str, token: str) -> None:
         self._signed_call(
@@ -356,8 +351,9 @@ class R2Uploader:
     def _delete_prefix(self, prefix: str, *, public: bool = False) -> None:
         bucket = self.config.public_bucket if public else self.config.bucket
         keys = self._list_keys(prefix, bucket)
+        errors: list[dict] = []
         for start in range(0, len(keys), 1000):  # S3 DeleteObjects limit
-            self._signed_call(
+            response = self._signed_call(
                 self.client.delete_objects,
                 Bucket=bucket,
                 Delete={
@@ -365,6 +361,10 @@ class R2Uploader:
                     "Quiet": True,
                 },
             )
+            # Files that could not be deleted are listed in a normal 200 answer.
+            errors.extend(response.get("Errors", []))
+        if errors:
+            raise RuntimeError(f"R2 could not delete {len(errors)} file(s), first: {errors[0]}")
         logger.info("Deleted R2 prefix s3://%s/%s", bucket, prefix)
 
     def _upload_file(
@@ -448,6 +448,7 @@ class R2Uploader:
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https:; style-src 'unsafe-inline';">
 <title>{title} — Piccie</title>
 <style>
