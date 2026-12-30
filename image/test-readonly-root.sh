@@ -153,6 +153,15 @@ test_ssh_identity_uses_data() {
     || fail "ssh.service is not ordered after first-boot data setup"
 }
 
+test_code_updates_work_on_a_new_card() {
+  # Root made only the subfolders for pi once, and deploy.sh then failed on every new card.
+  grep -Eq "^runuser -u pi -- install -d .* /data/app /data/app/releases" "${REPO_ROOT}/image/piccie-firstboot-datapart.sh" \
+    || fail "user pi does not own /data/app"
+  # Root must not write into a folder that user pi can fill with links.
+  grep -Fxq "ExecStartPre=-/usr/local/sbin/piccie-restore-release" "${REPO_ROOT}/image/piccie-engine.service" \
+    || fail "piccie-restore-release does not run as user pi"
+}
+
 test_smoke_gate_rejects_local_filesystem_failures() {
   grep -Fq 'grep -q "Reached target local-fs.target"' "${SMOKE}" \
     || fail "smoke test does not require local-fs.target"

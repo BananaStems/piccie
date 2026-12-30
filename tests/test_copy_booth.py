@@ -22,6 +22,8 @@ remote="${{@: -1}}"
 remote="${{remote//\\/data/{tmp_path}/${{host#pi@}}}}"
 remote="${{remote//\\/opt\\/piccie\\/venv\\/bin\\/python/{sys.executable}}}"
 remote="${{remote//sudo -n/echo RESTART}}"
+# The booth has GNU tar; a Mac's tar does not know this option.
+tar --version | grep -q GNU || remote="${{remote// --ignore-failed-read/}}"
 exec bash -c "$remote"
 """
     )
@@ -49,13 +51,14 @@ def test_events_and_settings_move_to_a_new_card(tmp_path, copy_booth):
     event = old.create_event("Party", "2026-12-29", "classic")
     session = old.create_session(event.id)
     (Path(session.local_path) / "strip.jpg").write_bytes(b"strip")
-    (tmp_path / "old" / "config.json").write_text("old settings")
+    (tmp_path / "old" / "config.json").write_text('{"admin_pin_hash": "old", "performance_mode": "performance"}')
     set_aside = Path("recovered-orphans", "lost", "strip.jpg")
     (tmp_path / "old" / set_aside).parent.mkdir(parents=True)
     (tmp_path / "old" / set_aside).write_bytes(b"lost strip")
     (tmp_path / "old" / "piccie.db.damaged-1a2b3c4d").write_bytes(b"old list")
     _booth(tmp_path / "new")
     (tmp_path / "new" / "config.json").write_text("new settings")
+    (tmp_path / "new" / ".copy-cut-off").mkdir()  # an earlier restore lost its power
     for card, name in (("old", "mine"), ("new", "made-later")):
         (tmp_path / card / "templates" / name).mkdir(parents=True)
 
@@ -71,7 +74,8 @@ def test_events_and_settings_move_to_a_new_card(tmp_path, copy_booth):
     assert [item.name for item in moved.list_events()] == ["Party"]
     assert [item.id for item in moved.list_event_sessions(event.id)] == [session.id]
     assert (new / Path(session.local_path).relative_to(tmp_path / "old") / "strip.jpg").read_bytes() == b"strip"
-    assert (new / "config.json").read_text() == "old settings"
+    # The performance profile stays behind in the old card's boot files.
+    assert (new / "config.json").read_text() == '{"admin_pin_hash": "old", "performance_mode": "standard"}'
     assert (new / set_aside).read_bytes() == b"lost strip"
     assert (new / "piccie.db.damaged-1a2b3c4d").exists()
     assert {path.name for path in (new / "templates").iterdir()} == {"mine", "made-later"}

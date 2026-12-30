@@ -436,6 +436,8 @@ export async function renderSettingsScreen({ app, state, render, api, escapeHtml
   });
 
   const updatePanel = document.getElementById("update-panel");
+  let updating = false;
+  let nextLook;
   const showUpdate = async (check = false) => {
     const update = await api.getSystemUpdate(check).catch((error) => ({ supported: true, error: error.message }));
     if (!updatePanel.isConnected) return;
@@ -462,6 +464,7 @@ export async function renderSettingsScreen({ app, state, render, api, escapeHtml
       if (action !== "check") {
         try {
           await api.runSystemUpdate(action);
+          updating = true;
         } catch (error) {
           document.getElementById("update-text").textContent = error.message;
           button.disabled = false;
@@ -471,7 +474,11 @@ export async function renderSettingsScreen({ app, state, render, api, escapeHtml
       if (action === "restart") showRestart(app, api, render, escapeHtml);
       else showUpdate(action === "check");
     };
-    if (!action) setTimeout(showUpdate, 3000);
+    // A failed request has no "current". Keep asking only while an update runs, with one timer:
+    // without internet each look takes the booth up to 40 seconds.
+    if (update.current) updating = !action;
+    clearTimeout(nextLook);
+    if (updating) nextLook = setTimeout(showUpdate, 3000);
   };
   showUpdate();
 

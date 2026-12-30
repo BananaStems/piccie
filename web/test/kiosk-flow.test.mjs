@@ -13,6 +13,7 @@ let created;
 let engine;
 let calls;
 let imports = 0;
+let minuteTimers;
 
 // Every lookup returns the same element each time, so a test can press what the code wired up.
 function element() {
@@ -63,6 +64,7 @@ async function bootKiosk({ guestMode = false } = {}) {
 beforeEach(() => {
   byId = {};
   created = [];
+  minuteTimers = [];
   calls = [];
   intervals.clear();
   engine = {
@@ -84,7 +86,7 @@ beforeEach(() => {
   };
   globalThis.ResizeObserver = class { observe() {} disconnect() {} };
   globalThis.requestAnimationFrame = (draw) => setImmediate(draw, 1e9); // every countdown ends at once
-  globalThis.setTimeout = (run) => setImmediate(run);
+  globalThis.setTimeout = (run, ms) => (ms === 60_000 ? void minuteTimers.push(run) : setImmediate(run));
   globalThis.cancelAnimationFrame = globalThis.clearTimeout = clearImmediate;
   globalThis.setInterval = (run) => { intervals.add(run); return run; };
   globalThis.clearInterval = (run) => intervals.delete(run);
@@ -191,6 +193,17 @@ for (const [step, photosTaken, fails] of [
     assert.equal(calls.includes("POST /sessions/s1/finalize"), photosTaken);
   });
 }
+
+test("a PIN pad left open on the start screen closes by itself", async () => {
+  await bootKiosk({ guestMode: true });
+  for (let tap = 0; tap < 5; tap += 1) page("corner-tap-zone").fire("pointerdown");
+  assert.equal(pinPad().shown, true);
+  const timers = minuteTimers.length;
+  pinPad().fire("click", { target: null }); // each key starts the minute again
+  assert.equal(minuteTimers.length, timers + 1);
+  minuteTimers.at(-1)();
+  assert.equal(pinPad().shown, false);
+});
 
 test("a guest cannot open the Wi-Fi screen without the operator PIN", async () => {
   await bootKiosk({ guestMode: true });

@@ -84,11 +84,10 @@ sarah-james-2026-06-14-1a2b3c4d/
 ├── strips/
 │   ├── sarah-james-strip-00001.jpg
 │   └── sarah-james-strip-00002.jpg
-├── photos/
-│   ├── sarah-james-strip-00001-photo-01.jpg
-│   ├── sarah-james-strip-00001-photo-02.jpg
-│   └── sarah-james-strip-00001-photo-03.jpg
-└── download-all.zip
+└── photos/
+    ├── sarah-james-strip-00001-photo-01.jpg
+    ├── sarah-james-strip-00001-photo-02.jpg
+    └── sarah-james-strip-00001-photo-03.jpg
 ```
 
 - `strips/` holds the finished strips; `photos/` holds the three original

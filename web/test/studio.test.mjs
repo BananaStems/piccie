@@ -75,15 +75,36 @@ test("images and shapes can hang off the strip but never get lost; text stays wh
   assert.deepEqual(at("text", -50, 1750), [0, 1600]);
 });
 
+test("shrinking text never lands below the size the booth accepts", () => {
+  const { clamp } = pick(["maxSize", "clamp"]);
+  const layer = { type: "text", x: 0, y: 1400, w: 200, h: 100, font_size: 47 * (12 / 47) };
+  assert.ok(layer.font_size < 12);
+  clamp(layer);
+  assert.equal(layer.font_size, 12);
+});
+
+test("a copy lands right in front of its original", () => {
+  const state = { layers: [{ id: "back", type: "shape" }, { id: "words", type: "text" }, { id: "front", type: "shape" }] };
+  const nothing = () => {};
+  const { duplicateLayer } = pick(["addLayer", "duplicateLayer"], {
+    state, canAddLayer: () => true, clamp: nothing, id: () => "copy", commit: nothing, render: nothing, revealSelected: nothing, selectedId: null, sheetMode: null,
+  });
+  duplicateLayer(state.layers[0]);
+  assert.deepEqual(state.layers.map((layer) => layer.id), ["back", "copy", "words", "front"]);
+});
+
 test("one visit to the colour picker is one undo step and never eats an older one", () => {
   const run = new Function(`let state = "a", historyStates = ["old", "a"], historyIndex = 1;
     const snapshot = () => state, saveDraft = () => {};
     ${js.match(/^function commit\([\s\S]*?^\}/m)[0]}
     let sameVisit = false;
-    return (hex) => { state = hex; sameVisit = commit(sameVisit) || sameVisit; return historyStates; };`)();
+    return (hex) => { state = hex; sameVisit = commit(sameVisit); return historyStates; };`)();
   run("a"); // Phones can report the current colour first.
   run("b");
   assert.deepEqual(run("c"), ["old", "a", "c"]);
+  // Back to the first colour leaves nothing to undo; the next one is a step of its own.
+  assert.deepEqual(run("a"), ["old", "a"]);
+  assert.deepEqual(run("d"), ["old", "a", "d"]);
 });
 
 test("picking a colour never rebuilds the panel that holds the picker", () => {

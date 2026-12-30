@@ -9,6 +9,7 @@ from engine.config import R2Config
 from engine.paths import (
     r2_event_archive_key,
     r2_event_gallery_key,
+    r2_event_share_archive_key,
     r2_event_session_page_key,
     r2_event_strip_key,
     r2_named_event_archive_key,
@@ -174,7 +175,7 @@ def test_publish_event_uploads_static_gallery(tmp_path):
 
     gallery_key = r2_event_gallery_key(event, token)
     assert url == f"https://signed.example/{gallery_key}?expires=604800"
-    assert uploader.client.upload_file.call_args.args[2] == r2_event_archive_key(event)
+    assert uploader.client.upload_file.call_args.args[2] == r2_event_share_archive_key(event, token)
     gallery_upload = [
         call for call in uploader.client.put_object.call_args_list
         if call.kwargs["Key"] == gallery_key
@@ -211,16 +212,12 @@ def test_publish_named_event_uses_readable_folder_and_lists_new_strips(tmp_path)
     )
 
     assert url.startswith("https://signed.example/")
-    assert uploader.client.upload_file.call_args.args[2] == (
-        r2_named_event_archive_key(folder)
-    )
+    archive_key = r2_event_share_archive_key(event, f"{event}.secret")
+    assert uploader.client.upload_file.call_args.args[2] == archive_key
     gallery = uploader.client.put_object.call_args.kwargs["Body"].decode()
     assert "Download all strips + original photos" in gallery
     assert f"https://signed.example/{strip_key}?expires=604800" in gallery
-    assert (
-        f"https://signed.example/{r2_named_event_archive_key(folder)}?expires=604800"
-        in gallery
-    )
+    assert f"https://signed.example/{archive_key}?expires=604800" in gallery
 
 
 def test_gallery_html_escapes_event_text_and_does_not_embed_credentials():
@@ -342,17 +339,17 @@ def test_delete_event_archive_target_removes_only_download_bundle():
     uploader.client.delete_objects.assert_not_called()
 
 
-def test_disable_event_share_removes_exact_static_page():
+def test_disable_event_share_removes_exactly_its_page_and_zip():
     uploader = uploader_with_mock_client()
     event = "11111111-1111-4111-8111-111111111111"
     token = f"{event}.secret"
 
     uploader.disable_share(event, token)
 
-    uploader.client.delete_object.assert_called_once_with(
-        Bucket="photos",
-        Key=r2_event_gallery_key(event, token),
-    )
+    assert [call.kwargs for call in uploader.client.delete_object.call_args_list] == [
+        {"Bucket": "photos", "Key": r2_event_gallery_key(event, token)},
+        {"Bucket": "photos", "Key": r2_event_share_archive_key(event, token)},
+    ]
 
 
 def test_guest_download_must_match_uploaded_strip(tmp_path, monkeypatch):
@@ -566,6 +563,7 @@ def test_every_deletion_target_reaches_exactly_its_own_files():
         f"event-share:{event}:token": (
             [
                 ("photos", r2_event_gallery_key(event, "token")),
+                ("photos", r2_event_share_archive_key(event, "token")),
                 ("piccie-links", share),
                 ("piccie-links", f"{share}.zip"),
             ],
@@ -625,7 +623,7 @@ def test_custom_domain_event_gallery_and_zip_are_public_copies(tmp_path):
     assert url.startswith("https://piccie.link/")
     copies = {call.kwargs["CopySource"]["Key"]: call.kwargs["Key"] for call in uploader.client.copy_object.call_args_list}
     share_key = url.removeprefix("https://piccie.link/")
-    assert copies["wedding-2026-06-14/download-all.zip"] == f"{share_key}.zip"
+    assert copies[r2_event_share_archive_key(event, token)] == f"{share_key}.zip"
     gallery = uploader.client.put_object.call_args.kwargs
     assert gallery["Bucket"] == "piccie-links"
     assert f"https://piccie.link/{copies[strip]}" in gallery["Body"].decode()

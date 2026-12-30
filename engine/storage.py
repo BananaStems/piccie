@@ -72,7 +72,10 @@ class Event:
         return self.line1 or self.name
 
     def launch_until(self) -> datetime:
-        ends_at = datetime.fromisoformat(self.ends_at)
+        try:
+            ends_at = datetime.fromisoformat(self.ends_at)
+        except ValueError:  # garbled by a failing card; the event must stay visible to be fixed
+            return datetime.max
         try:
             return ends_at + timedelta(hours=24)
         except OverflowError:  # 31/12/9999, typed to mean "never"
@@ -119,7 +122,7 @@ class Storage:
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
-        # One garbled word on a failing card must not stop every read; quick_check misses it.
+        # One garbled word on a failing card must not stop every read; the damage check misses it.
         conn.text_factory = lambda raw: raw.decode(errors="replace")
         # Power-loss safety on a yank-to-shutdown appliance: WAL + full fsync.
         conn.execute("PRAGMA journal_mode=WAL")
@@ -131,7 +134,8 @@ class Storage:
     def _is_damaged(self) -> bool:
         try:
             with closing(self._connect()) as conn:
-                return conn.execute("PRAGMA quick_check").fetchone()[0] != "ok"
+                # Not quick_check: that misses an index that no longer matches its table.
+                return conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok"
         except sqlite3.OperationalError as exc:
             # An unreadable card sector is damage; locked, full or read-only is not.
             if exc.sqlite_errorcode != sqlite3.SQLITE_IOERR_CORRUPTFS:
@@ -154,22 +158,35 @@ class Storage:
         with self._connect() as conn:
             for table in ("events", "sessions", "r2_deletions"):
                 known = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
-                # A damaged page ends a scan, so read from both ends to lose only that page.
-                for order in ("ASC", "DESC"):
-                    try:
-                        with closing(sqlite3.connect(kept)) as old:
-                            old.row_factory = sqlite3.Row
-                            for row in old.execute(f"SELECT * FROM {table} ORDER BY rowid {order}"):
-                                if any("\0" in str(value) for value in row):
-                                    continue  # half-erased: one broken date hides every event
-                                names = [name for name in row.keys() if name in known]
-                                conn.execute(
-                                    f"INSERT OR IGNORE INTO {table} ({', '.join(names)}) "
-                                    f"VALUES ({', '.join('?' * len(names))})",
-                                    [row[name] for name in names],
-                                )
-                    except (sqlite3.DatabaseError, UnicodeDecodeError) as exc:
-                        logger.warning("Damaged event list: %s stopped with %s", table, exc)
+                # A damaged page ends a scan. Go on behind it one row number at a time: a page holds
+                # about 20 rows. Then read once from the end, for rows behind a long gap.
+                for order, tries in (("ASC", 200), ("DESC", 1)):
+                    last_row = failures = 0
+                    while failures < tries:
+                        try:
+                            with closing(sqlite3.connect(kept)) as old:
+                                old.row_factory = sqlite3.Row
+                                old.text_factory = lambda raw: raw.decode(errors="replace")
+                                for row in old.execute(
+                                    f"SELECT rowid AS _row, * FROM {table} WHERE rowid > ? ORDER BY rowid {order}",
+                                    (last_row,),
+                                ):
+                                    # A page with older content can jump back; without max() this never ends.
+                                    last_row, failures = max(last_row, row["_row"]), 0
+                                    if any("\0" in str(value) for value in row):
+                                        continue  # half-erased: one broken date hides every event
+                                    names = [name for name in row.keys() if name in known]
+                                    conn.execute(
+                                        f"INSERT OR IGNORE INTO {table} ({', '.join(names)}) "
+                                        f"VALUES ({', '.join('?' * len(names))})",
+                                        [row[name] for name in names],
+                                    )
+                            break
+                        except (sqlite3.DatabaseError, UnicodeDecodeError) as exc:
+                            if not failures:
+                                logger.warning("Damaged event list: %s unreadable after row %d: %s", table, last_row, exc)
+                            last_row += 1
+                            failures += 1
             # Nothing can show or clear a strip whose event is gone; the sweep keeps its photos.
             conn.execute("DELETE FROM sessions WHERE event_id NOT IN (SELECT id FROM events)")
 
@@ -469,7 +486,7 @@ class Storage:
                     SELECT upload_status, COUNT(*) AS count
                     FROM sessions
                     -- Without a finished strip there is nothing to upload.
-                    WHERE finalized_at IS NOT NULL OR upload_status != 'pending'
+                    WHERE finalized_at IS NOT NULL OR upload_status = 'corrupt'
                     GROUP BY upload_status
                     """
                 )
@@ -582,16 +599,14 @@ class Storage:
                     f"event-share:{event_id}:{row['share_token']}"
                 )
             self._record_r2_deletions(conn, targets)
-            conn.execute("DELETE FROM sessions WHERE event_id = ?", (event_id,))
             conn.execute(
-                """
-                UPDATE events
-                SET photo_count = 0, share_url = NULL, share_token = NULL
-                WHERE id = ?
-                """,
-                (event_id,),
+                "UPDATE events SET share_url = NULL, share_token = NULL WHERE id = ?", (event_id,)
             )
+            # Saved before the photos go: after a power cut the cloud copies are still deleted.
+            conn.commit()
             doomed = self._mark_deleted(self.events_dir / event_id / "sessions")
+            conn.execute("DELETE FROM sessions WHERE event_id = ?", (event_id,))
+            conn.execute("UPDATE events SET photo_count = 0 WHERE id = ?", (event_id,))
         shutil.rmtree(doomed, ignore_errors=True)
         (self.events_dir / event_id / "download-all.zip").unlink(missing_ok=True)
         return True, targets
@@ -621,24 +636,16 @@ class Storage:
             if row["share_token"]:
                 targets.append(f"event-share:{event_id}:{row['share_token']}")
             self._record_r2_deletions(conn, targets)
+            conn.execute(
+                "UPDATE events SET share_url = NULL, share_token = NULL WHERE id = ?", (event_id,)
+            )
+            conn.commit()  # before the photos go, as in clear_event_photos
+            doomed = self._mark_deleted(Path(row["local_path"]))
             conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
             if row["finalized_at"]:
                 conn.execute(
-                    """
-                    UPDATE events
-                    SET photo_count = MAX(photo_count - 1, 0),
-                        share_url = NULL,
-                        share_token = NULL
-                    WHERE id = ?
-                    """,
-                    (event_id,),
+                    "UPDATE events SET photo_count = MAX(photo_count - 1, 0) WHERE id = ?", (event_id,)
                 )
-            else:
-                conn.execute(
-                    "UPDATE events SET share_url = NULL, share_token = NULL WHERE id = ?",
-                    (event_id,),
-                )
-            doomed = self._mark_deleted(Path(row["local_path"]))
 
         shutil.rmtree(doomed, ignore_errors=True)
         (self.events_dir / event_id / "download-all.zip").unlink(missing_ok=True)

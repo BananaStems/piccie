@@ -445,10 +445,18 @@ function requestOperatorUnlock() {
       resolve(result);
     };
 
+    // A guest who opened it on the start screen and left must not block the booth.
+    let unused;
+    const keepOpen = () => {
+      clearTimeout(unused);
+      unused = setTimeout(() => finish(false), 60_000);
+    };
     overlay.addEventListener("click", (event) => {
       if (event.target === overlay) finish(false);
+      else keepOpen();
     });
     frame.appendChild(overlay);
+    keepOpen();
     bindOperatorKeypad(overlay, {
       onCancel: () => finish(false),
       onSubmit: async (pin) => {

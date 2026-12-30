@@ -201,7 +201,7 @@ def test_update_installs_in_the_other_slot_and_is_kept_when_healthy(booth):
     trial = booth.tryboot.read_text()
     assert "new=1" in trial and PERFORMANCE in trial and "[all]\nos_prefix=b/\n" in trial
     assert booth.log.read_text() == "reboot --reboot-argument=0 tryboot\n"
-    assert not (booth.data / "update" / "boot.img").exists()
+    assert [path.name for path in (booth.data / "update").iterdir()] == ["state.json"]
 
     booth.cmdline("3")
     booth.version("1.1.0")
@@ -252,6 +252,59 @@ def test_open_event_is_never_interrupted(booth):
     assert booth.run("restart").returncode == 0
     assert "tryboot" in booth.log.read_text()
     assert "PERFORMANCE" not in booth.tryboot.read_text() and "os_prefix=b/" in booth.tryboot.read_text()
+
+
+def test_files_planted_by_user_pi_are_neither_used_nor_followed(booth):
+    booth.publish("1.1.0")
+    work = booth.data / "update"
+    work.mkdir()
+    (work / "boot.img").write_text("pi's own kernel")
+    (work / "state.new").symlink_to(booth.boot / "config.txt")
+    # The real mount gets an open file, never a name on /data that pi could swap.
+    booth.script("mount", f'case "$3" in /proc/self/fd/*) cp -R "{booth.new_boot}/." "$4" ;; *) exit 1 ;; esac')
+    old_config = (booth.boot / "config.txt").read_text()
+
+    result = booth.run("install")
+
+    assert result.returncode == 0, result.stderr
+    assert (booth.boot / "config.txt").read_text() == old_config
+    assert (work / "boot.img").read_text() == "pi's own kernel"
+
+
+def test_release_without_an_update_note_does_not_blame_the_wifi(booth):
+    assert booth.run("install").returncode == 1
+    assert "can't be installed from here yet" in booth.state["message"]
+
+
+def test_a_failed_check_is_tried_again_and_never_says_up_to_date(booth, monkeypatch):
+    from engine import os_update
+
+    monkeypatch.setattr(os_update, "_checked_at", None)
+    monkeypatch.setattr(os_update, "_latest", None)
+    monkeypatch.setattr(os_update, "MANIFEST_URL", "http://127.0.0.1:1/piccie-update.json")
+    assert "Check the Wi-Fi" in os_update._check(False)
+    assert "Check the Wi-Fi" in os_update._check(False)
+
+    url = booth.env["PICCIE_OS_UPDATE_RELEASES"] + "/latest/download/piccie-update.json"
+    monkeypatch.setattr(os_update, "MANIFEST_URL", url)
+    assert os_update._check(False) is None and os_update._latest is None  # a release without the note
+    booth.publish("1.1.0")
+    assert os_update._check(True) is None
+    assert os_update._latest["version"] == "1.1.0"
+
+
+def test_helper_messages_reach_the_screen_but_tracebacks_do_not(monkeypatch, tmp_path):
+    from engine import os_update
+
+    for stderr, shown in (("piccie-os-update: Not enough free space.", "Not enough free space."),
+                          ("Traceback (most recent call last):\n  boom", "The update could not be started.")):
+        def fail(command, **_kwargs):
+            raise subprocess.CalledProcessError(1, command, stderr=stderr)
+
+        monkeypatch.setattr(os_update.subprocess, "run", fail)
+        with pytest.raises(RuntimeError) as error:
+            os_update.run_helper("start")
+        assert str(error.value) == shown
 
 
 def test_older_or_same_release_is_not_installed(booth):

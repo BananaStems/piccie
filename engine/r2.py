@@ -12,17 +12,20 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
 import boto3
 from botocore.config import Config
+from botocore.exceptions import ClientError
 
 from engine.clock import CLOCK_SYNC_ERROR, wait_for_system_clock
 from engine.config import R2Config
 from engine.paths import (
     r2_event_archive_key,
     r2_event_gallery_key,
+    r2_event_share_archive_key,
     r2_event_prefix,
     r2_event_session_page_key,
     r2_event_strip_key,
@@ -57,6 +60,16 @@ def link_outdated(url: str, public_domain: str) -> bool:
     if public_domain:
         return not url.startswith(f"https://{public_domain}/")
     return "X-Amz-Signature=" not in url or signed_url_expiring(url)
+
+
+@contextmanager
+def _deleted_bucket_is_empty():
+    """An owner who deleted the public bucket in Cloudflare has nothing left to clean up in it."""
+    try:
+        yield
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != "NoSuchBucket":
+            raise
 
 
 class R2Uploader:
@@ -140,10 +153,15 @@ class R2Uploader:
         )
 
     def _delete_public(self, *keys: str) -> None:
-        for key in keys:
-            self._signed_call(
-                self.client.delete_object, Bucket=self.config.public_bucket, Key=key
-            )
+        with _deleted_bucket_is_empty():
+            for key in keys:
+                self._signed_call(
+                    self.client.delete_object, Bucket=self.config.public_bucket, Key=key
+                )
+
+    def _delete_public_event(self, event_id: str) -> None:
+        with _deleted_bucket_is_empty():
+            self._delete_prefix(self._public_prefix(event_id), public=True)
 
     def upload_session(
         self,
@@ -203,11 +221,7 @@ class R2Uploader:
         event_folder: str | None = None,
         on_progress: Callable[[int], None] | None = None,
     ) -> str:
-        archive_key = (
-            r2_named_event_archive_key(event_folder)
-            if event_folder
-            else r2_event_archive_key(event_id)
-        )
+        archive_key = r2_event_share_archive_key(event_id, token)
         self._upload_file(
             archive_path,
             archive_key,
@@ -248,11 +262,8 @@ class R2Uploader:
         return self.download_url(gallery_key)
 
     def disable_share(self, event_id: str, token: str) -> None:
-        self._signed_call(
-            self.client.delete_object,
-            Bucket=self.config.bucket,
-            Key=r2_event_gallery_key(event_id, token),
-        )
+        for key in (r2_event_gallery_key(event_id, token), r2_event_share_archive_key(event_id, token)):
+            self._signed_call(self.client.delete_object, Bucket=self.config.bucket, Key=key)
         if self._public_cleanup:
             share_key = self._public_share_key(event_id, token)
             self._delete_public(share_key, f"{share_key}.zip")
@@ -262,7 +273,7 @@ class R2Uploader:
             _, event_id, event_folder = target.split(":", 2)
             self._delete_prefix(f"{event_folder}/")
             if self._public_cleanup:
-                self._delete_prefix(self._public_prefix(event_id), public=True)
+                self._delete_public_event(event_id)
             return
         if target.startswith("named-event-archive:"):
             _, _event_id, event_folder = target.split(":", 2)
@@ -296,7 +307,7 @@ class R2Uploader:
             event_id = target.split(":", 1)[1]
             self._delete_prefix(r2_event_prefix(event_id))
             if self._public_cleanup:
-                self._delete_prefix(self._public_prefix(event_id), public=True)
+                self._delete_public_event(event_id)
             return
         if target.startswith("event-content:"):
             # Only queued by clears before 1.0.11; newer clears tombstone each strip.
@@ -308,7 +319,7 @@ class R2Uploader:
                 Key=r2_event_archive_key(event_id),
             )
             if self._public_cleanup:
-                self._delete_prefix(self._public_prefix(event_id), public=True)
+                self._delete_public_event(event_id)
             return
         if target.startswith("event-archive:"):
             event_id = target.split(":", 1)[1]

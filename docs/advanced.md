@@ -103,7 +103,9 @@ needs one too; the booth says so and changes nothing.
 ## Move to a new card
 
 Flashing a card erases everything on it, so use a second card and keep the old
-one untouched until you have checked the new one. You need
+one untouched until you have checked the new one. The new layout keeps two copies
+of the system, so a 32 GB card holds about 19 GB of photos: take a bigger card if
+the old one is nearly full. You need
 [SSH access](#send-your-own-code-over-wi-fi) and a copy of the repository.
 
 1. With the old card in the booth, stay out of guest mode and wait until no

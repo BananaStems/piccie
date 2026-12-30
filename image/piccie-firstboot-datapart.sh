@@ -20,8 +20,10 @@ fi
 chown pi:pi /data
 
 install -d -m 700 -o root -g root /data/system-connections   # NM keyfiles stay root
-install -d -o pi -g pi /data/diag
-install -d -o pi -g pi /data/ssh
+# As pi, not root: root would follow a link that pi left here and give its target away.
+# /data/app/current picks the running code: the image's own copy in /opt/piccie
+# (piccie-restore-release links it) or a newer code-only release from deploy.sh.
+runuser -u pi -- install -d -m 755 /data/diag /data/ssh /data/app /data/app/releases /data/app/incoming
 
 # Raspberry Pi OS removes image-time SSH host keys so every installation gets a
 # unique identity. Generate that identity on persistent /data because the
@@ -34,8 +36,5 @@ chown root:root /data/ssh/ssh_host_ed25519_key /data/ssh/ssh_host_ed25519_key.pu
 chmod 600 /data/ssh/ssh_host_ed25519_key
 chmod 644 /data/ssh/ssh_host_ed25519_key.pub
 
-# /data/app/current picks the running code: the image's own copy in /opt/piccie
-# (piccie-restore-release links it) or a newer code-only release from deploy.sh.
-install -d -m 755 -o pi -g pi /data/app/releases /data/app/incoming
 touch /data/.datapart-done
 sync

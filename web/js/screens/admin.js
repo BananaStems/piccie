@@ -95,6 +95,7 @@ export function renderAdminScreen({
   };
   document.getElementById("templates-btn")?.addEventListener("click", async () => {
     await refreshTemplates();
+    if (state.view !== "admin") return; // the operator went on while the list loaded
     state.view = "templates";
     render();
   });
@@ -120,6 +121,8 @@ export function renderAdminScreen({
   document.getElementById("new-event-btn")?.addEventListener("click", async () => {
     const name = await promptText({ title: "Name your event", confirmLabel: "Create" });
     if (!name) return;
+    await refreshTemplates();
+    if (state.view !== "admin") return; // a slow Edit opened under the prompt: keep its event
     state.editingEvent = {
       id: null,
       name,
@@ -131,7 +134,6 @@ export function renderAdminScreen({
       template_id: "",
       photo_count: 0,
     };
-    await refreshTemplates();
     state.templateIndex = defaultTemplateIndex();
     state.view = "edit-event";
     render();
@@ -145,12 +147,15 @@ export function renderAdminScreen({
         const event = await api.getEvent(button.dataset.id);
         if (button.dataset.action === "edit") {
           await refreshTemplates();
+          if (state.view !== "admin") return;
           state.editingEvent = event;
           state.templateIndex = templateIndexForId(event.template_id);
           state.view = "edit-event";
         } else if (button.dataset.action === "gallery") {
+          const sessions = await api.listEventSessions(event.id);
+          if (state.view !== "admin") return;
           state.galleryEvent = event;
-          state.gallerySessions = await api.listEventSessions(event.id);
+          state.gallerySessions = sessions;
           state.selectedGallerySession = state.gallerySessions[0] || null;
           state.galleryScrollTop = 0;
           state.view = "gallery";

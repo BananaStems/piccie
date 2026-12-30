@@ -28,6 +28,7 @@ import sys
 import tempfile
 import time
 import traceback
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -64,7 +65,6 @@ SLOT_PARTITION = {"a": 2, "b": 3}
 SLOT_PREFIX = {"a": "", "b": "b/"}
 PERFORMANCE_BLOCK = re.compile(r"^# BEGIN PICCIE PERFORMANCE$.*?^# END PICCIE PERFORMANCE$", re.M | re.S)
 MIB = 1024 * 1024
-STOPPED = "The update stopped before it finished. Nothing changed. Start it again when you're ready."
 
 
 class UpdateError(Exception):
@@ -85,7 +85,9 @@ def write_state(**changes) -> None:
     state = {**read_state(), **changes}
     WORK.mkdir(mode=0o755, exist_ok=True)
     temporary = STATE.with_suffix(".new")
-    with open(temporary, "w") as handle:
+    # User pi owns /data: "x" never follows a link planted here to another file.
+    temporary.unlink(missing_ok=True)
+    with open(temporary, "x") as handle:
         json.dump(state, handle)
         handle.flush()
         os.fsync(handle.fileno())
@@ -125,6 +127,10 @@ def fetch_small(name: str) -> bytes:
     try:
         with urllib.request.urlopen(f"{RELEASES}/latest/download/{name}", timeout=30) as response:
             return response.read(65536)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            raise UpdateError("The newest release can't be installed from here yet. Try again later.") from exc
+        raise UpdateError("The update server has a problem. Try again later.") from exc
     except (OSError, http.client.HTTPException) as exc:
         raise UpdateError("Couldn't reach the update server. Check the Wi-Fi, then try again.") from exc
 
@@ -195,14 +201,16 @@ def disk_path(partition: Path) -> str:
 class SlotWriter:
     """Receives the unpacked image in order; keeps its boot files and its system."""
 
-    def __init__(self, table: tuple, boot_file: str, root_device: str):
+    def __init__(self, table: tuple, boot_file, root_device: str):
         self.table = table
         self.position = 0
         self.header = b""
         _, boot, root, _, _ = table
-        self.parts = []
-        for (start, size), path in ((boot, boot_file), (root, root_device)):
-            self.parts.append((start * 512, (start + size) * 512, open(path, "r+b" if path == root_device else "wb", buffering=0)))
+        self.device = open(root_device, "r+b", buffering=0)
+        self.parts = [
+            (start * 512, (start + size) * 512, target)
+            for (start, size), target in ((boot, boot_file), (root, self.device))
+        ]
         self.root_hash = hashlib.sha256()
         self.unsynced = 0
 
@@ -234,12 +242,8 @@ class SlotWriter:
             os.fsync(target.fileno())
         self.unsynced = 0
 
-    def close(self) -> None:
-        for _, _, target in self.parts:
-            target.close()
 
-
-def write_slot(manifest: dict, table: tuple, boot_file: str, root_device: str) -> None:
+def write_slot(manifest: dict, table: tuple, boot_file, root_device: str) -> None:
     writer = SlotWriter(table, boot_file, root_device)
     file_hash = hashlib.sha256()
     size = int(manifest["size"])
@@ -263,7 +267,7 @@ def write_slot(manifest: dict, table: tuple, boot_file: str, root_device: str) -
     except lzma.LZMAError as exc:
         raise UpdateError("The download was damaged. Try again.") from exc
     finally:
-        writer.close()
+        writer.device.close()
     if received != size or file_hash.hexdigest() != manifest["sha256"] or not writer.done:
         raise UpdateError("The download was damaged. Try again.")
 
@@ -349,18 +353,20 @@ def install() -> None:
     root_device = PARTITIONS / f"{disk_id}-0{SLOT_PARTITION[other]}"
     with open(disk_path(root_device), "rb") as disk:
         table = partition_table(disk.read(512))
-    boot_file = WORK / "boot.img"
     boot_mount = Path(tempfile.mkdtemp(prefix="piccie-update-"))
     try:
-        write_slot(manifest, table, str(boot_file), str(root_device))
-        write_state(progress=98)
-        subprocess.run([MOUNT, "-o", "loop,ro", str(boot_file), str(boot_mount)], check=True)
-        try:
-            install_boot_files(boot_mount, disk_id, other)
-        finally:
-            subprocess.run([UMOUNT, str(boot_mount)], check=True)
+        # A file without a name: user pi owns /data and could swap a named one after the
+        # checks. It also disappears by itself when power is cut.
+        with tempfile.TemporaryFile(dir=WORK, buffering=0) as boot_file:
+            write_slot(manifest, table, boot_file, str(root_device))
+            write_state(progress=98)
+            handle = boot_file.fileno()
+            subprocess.run([MOUNT, "-o", "loop,ro", f"/proc/self/fd/{handle}", str(boot_mount)], check=True, pass_fds=[handle])
+            try:
+                install_boot_files(boot_mount, disk_id, other)
+            finally:
+                subprocess.run([UMOUNT, str(boot_mount)], check=True)
     finally:
-        boot_file.unlink(missing_ok=True)
         os.rmdir(boot_mount)
 
     write_state(phase="ready", progress=100)
@@ -380,7 +386,8 @@ def restart() -> None:
         camera = bool(ask_engine("/api/status").get("camera_available"))
     except (OSError, ValueError, http.client.HTTPException):
         camera = False
-    write_tryboot(TRYBOOT.read_text())
+    with TRYBOOT.open() as waiting:  # held open for the same reason as in confirm()
+        write_tryboot(waiting.read())
     write_state(phase="restarting", camera=camera, problem="it never finished starting")
     os.sync()
     subprocess.run([SYSTEMCTL, "reboot", "--reboot-argument=0 tryboot"], check=True)
@@ -419,7 +426,11 @@ def confirm() -> None:
             if problem := find_problem(bool(state.get("camera"))):
                 write_state(problem=problem)
             else:
-                os.replace(TRYBOOT, CONFIG)
+                # Holding the old file open keeps its space in use until the new name is on the
+                # card. Otherwise a power cut in between can leave config.txt with no content.
+                with CONFIG.open():
+                    os.replace(TRYBOOT, CONFIG)
+                    os.sync()
                 os.sync()
                 kept = True
                 write_state(phase="installed", message=f"Updated to v{version}.")
@@ -433,19 +444,14 @@ def confirm() -> None:
     elif phase == "restarting":
         TRYBOOT.unlink(missing_ok=True)
         write_state(phase="failed", message=f"v{version} didn't work: {state.get('problem')}. The booth went back to v{previous}. Nothing was lost.")
-    elif phase in ("downloading", "checking"):
-        write_state(phase="failed", message=STOPPED)
 
 
 def start() -> None:
     if subprocess.run([SYSTEMCTL, "is-active", "--quiet", UNIT], check=False).returncode == 0:
         return
+    # If it stops halfway, engine/os_update.py sees that the service is gone and says so.
     write_state(phase="downloading", progress=0, message="", version="")
-    try:
-        subprocess.run([SYSTEMCTL, "start", UNIT], check=True)
-    except subprocess.CalledProcessError:
-        write_state(phase="failed", message=STOPPED)
-        raise
+    subprocess.run([SYSTEMCTL, "start", UNIT], check=True)
 
 
 def main() -> int:

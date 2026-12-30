@@ -247,22 +247,8 @@ def _placeholder_photo(
     return Image.new("RGB", (width, height), tones[index % len(tones)])
 
 
-def _layout_metrics(layout: dict) -> dict:
-    return {
-        "photo_slots": layout["photo_slots"],
-        "padding_top": layout["padding_top"],
-        "gap": layout["gap"],
-        "footer_height": layout["footer_height"],
-        "slot_w": layout["photo_width"],
-        "slot_h": layout["photo_height"],
-        "strip_w": layout["strip_width"],
-        "strip_h": layout["strip_height"],
-    }
-
-
 def strip_dimensions(template: Template) -> tuple[int, int]:
-    metrics = _layout_metrics(template.strip_layout)
-    return metrics["strip_w"], metrics["strip_h"]
+    return template.strip_layout["strip_width"], template.strip_layout["strip_height"]
 
 
 def render_strip_image(
@@ -274,15 +260,14 @@ def render_strip_image(
     date_separator: str = "/",
 ) -> Image.Image:
     layout = template.strip_layout
-    metrics = _layout_metrics(layout)
-    photo_slots = metrics["photo_slots"]
-    padding_top = metrics["padding_top"]
-    gap = metrics["gap"]
-    footer_height = metrics["footer_height"]
-    slot_w = metrics["slot_w"]
-    slot_h = metrics["slot_h"]
-    strip_w = metrics["strip_w"]
-    strip_h = metrics["strip_h"]
+    photo_slots = layout["photo_slots"]
+    padding_top = layout["padding_top"]
+    gap = layout["gap"]
+    footer_height = layout["footer_height"]
+    slot_w = layout["photo_width"]
+    slot_h = layout["photo_height"]
+    strip_w = layout["strip_width"]
+    strip_h = layout["strip_height"]
 
     bg_color = template.colors.get("strip_background", "#111111")
     text_color = template.colors.get("strip_text", "#FFFFFF")

@@ -613,10 +613,6 @@ def test_phone_setup_refuses_keys_that_cannot_delete_public_copies(client, monke
     assert "read and write photo-strips" in refused.json()["detail"]
     assert not (tmp_path / "local.json").exists()
 
-    # The owner deleted the old public bucket: nothing is left there to delete.
-    monkeypatch.setattr("engine.api.routes._r2_probe", lambda _config: RuntimeError("NoSuchBucket"))
-    assert test_client.post("/api/setup/r2", json=VALID_R2, headers=phone).status_code == 200
-
 
 def test_phone_setup_rejected_r2_keys_are_not_saved(client, monkeypatch, tmp_path):
     test_client, _app = client
@@ -905,7 +901,9 @@ def test_share_link_near_expiry_is_rebuilt(client, monkeypatch):
     response = test_client.post(f"/api/events/{event.id}/share")
 
     assert response.json()["url"] == "https://gallery.example/fresh"
-    assert app.state.storage.pending_r2_deletions() == [f"event-share:{event.id}:{event.id}.old"]
+    assert app.state.storage.pending_r2_deletions() == [
+        f"event-share:{event.id}:{event.id}.old", f"named-event-archive:{event.id}:{event.r2_folder}"
+    ]
 
 
 class FakeR2:
@@ -1007,46 +1005,54 @@ def test_deleted_strip_leaves_no_cloud_zip_after_sharing_was_disabled(cloud):
     assert _zips(r2) == []
 
 
-def test_sharing_again_is_not_undone_by_an_older_zip_deletion(cloud):
+def test_an_old_zip_link_stays_dead_after_sharing_again(cloud):
+    test_client, r2, event, _sessions, rescan = cloud
+    share = f"/api/events/{event.id}/share"
+    test_client.post(share)
+    [first] = [name for name in _zips(r2) if name.startswith("events/")]
+    test_client.delete(share)
+    rescan()
+    test_client.post(share)
+    [second] = [name for name in _zips(r2) if name.startswith("events/")]
+    test_client.post(f"{share}/regenerate")
+    rescan()
+
+    [third] = [name for name in _zips(r2) if name.startswith("events/")]
+    assert len({first, second, third}) == 3
+
+
+def test_sharing_again_is_not_undone_by_an_older_deletion(cloud):
     test_client, r2, event, sessions, rescan = cloud
     test_client.post(f"/api/events/{event.id}/share")
     test_client.delete(f"/api/sessions/{sessions[0].id}")  # its cloud deletions are still queued
 
-    # While the old ZIP cannot be deleted, its deletion must not be forgotten either.
-    r2.broken = "delete_object"
-    assert test_client.post(f"/api/events/{event.id}/share").status_code == 502
-    r2.broken = None
-
     shared = test_client.post(f"/api/events/{event.id}/share").json()
     rescan()
 
-    assert _online(r2, shared["url"])
-    assert ("photos", f"{event.r2_folder}/download-all.zip") in r2.objects
+    assert _online(r2, shared["url"]) and _zips(r2)
 
 
-def test_sharing_again_waits_for_a_zip_deletion_under_way(cloud):
-    test_client, r2, event, sessions, rescan = cloud
-    archive = f"{event.r2_folder}/download-all.zip"
+def test_deletes_work_after_the_public_bucket_was_deleted(cloud):
+    from botocore.exceptions import ClientError
+
+    test_client, r2, event, _sessions, rescan = cloud
     test_client.post(f"/api/events/{event.id}/share")
-    test_client.delete(f"/api/sessions/{sessions[0].id}")
-    started, resume, delete = threading.Event(), threading.Event(), r2.delete_object
+    delete, listing = r2.delete_object, r2.list_objects_v2
 
-    def stalls_once(*, Bucket, Key):
-        if Key == archive and not started.is_set():
-            started.set()
-            resume.wait(5)
-        delete(Bucket=Bucket, Key=Key)
+    def refuse(call):
+        def checked(**kwargs):
+            if kwargs["Bucket"] == "links":
+                raise ClientError({"Error": {"Code": "NoSuchBucket"}}, "DeleteObject")
+            return call(**kwargs)
+        return checked
 
-    r2.delete_object = stalls_once
-    deleting = threading.Thread(target=rescan)
-    deleting.start()
-    assert started.wait(5)
-    threading.Timer(0.5, resume.set).start()
+    r2.delete_object, r2.list_objects_v2 = refuse(delete), refuse(listing)
 
-    assert test_client.post(f"/api/events/{event.id}/share").status_code == 200
-    deleting.join()
-
-    assert ("photos", archive) in r2.objects
+    assert test_client.delete(f"/api/events/{event.id}/share").status_code == 200
+    assert test_client.delete(f"/api/events/{event.id}").status_code == 200
+    rescan()
+    assert test_client.app.state.storage.pending_r2_deletions() == []
+    assert not [key for bucket, key in r2.objects if bucket == "photos"]
 
 
 def test_cleared_photos_leave_nothing_behind_after_a_failed_publish(cloud):

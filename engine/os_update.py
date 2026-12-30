@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import http.client
 import json
+import logging
 import os
 import re
 import subprocess
 import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 HELPER = "/usr/local/sbin/piccie-os-update"
 MANIFEST_URL = "https://github.com/BananaStems/piccie/releases/latest/download/piccie-update.json"
@@ -36,13 +40,17 @@ def _check(force: bool) -> str | None:
         now = time.monotonic()
         if not force and _checked_at is not None and now - _checked_at < CHECK_EVERY_SECONDS:
             return None
-        _checked_at = now
         try:
             with urllib.request.urlopen(MANIFEST_URL, timeout=10) as response:
                 manifest = json.loads(response.read(65536))
             _latest = {"version": str(manifest["version"]), "size_mb": round(int(manifest["size"]) / 1_000_000)}
+        except urllib.error.HTTPError as exc:
+            if exc.code != 404:
+                return "The update server has a problem. Try again later."
+            _latest = None  # the newest release has no update note (yet), so there is nothing to install
         except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
             return "Couldn't check for updates. Check the Wi-Fi, then try again."
+        _checked_at = now
     return None
 
 
@@ -79,4 +87,6 @@ def run_helper(command: str) -> None:
         subprocess.run(["sudo", "-n", HELPER, command], check=True, capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired, subprocess.CalledProcessError) as exc:
         detail = (getattr(exc, "stderr", "") or "").strip()
-        raise RuntimeError(detail.removeprefix("piccie-os-update: ") or "The update could not be started.") from exc
+        logger.error("update helper failed (%s): %s", command, detail or exc)
+        prefix = "piccie-os-update: "
+        raise RuntimeError(detail.removeprefix(prefix) if detail.startswith(prefix) else "The update could not be started.") from exc

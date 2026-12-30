@@ -3,6 +3,7 @@ import io
 
 from PIL import Image, ImageDraw
 
+from engine import composer
 from engine.composer import (
     _fit_text,
     _footer_text_box,
@@ -219,3 +220,16 @@ def test_fit_text_width_only_ignores_height():
     next_width, _ = _text_size(draw, text, loader(width_only.size + 1))
     assert fitted_width <= box[2]
     assert width_only.size == 70 or next_width > box[2]
+
+
+def test_variable_fonts_print_at_regular_weight(monkeypatch):
+    class Variable:
+        def get_variation_axes(self):
+            return [{"name": b"Optical Size", "default": 14}, {"name": b"Weight", "default": 100}]
+
+        def set_variation_by_axes(self, axes):
+            self.axes = axes
+
+    monkeypatch.setattr(composer, "_FONT_CACHE", {})
+    monkeypatch.setattr(composer.ImageFont, "truetype", lambda *_args, **_kwargs: Variable())
+    assert composer._cached_truetype("Thin.ttf", 40).axes == [14, 400]

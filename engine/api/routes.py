@@ -44,7 +44,6 @@ from engine.camera import appliance_qemu
 from engine.camera_settings import CAMERA_SETTING_OPTIONS
 from engine.capture_delivery import CaptureDeliveryError
 from engine.composer import (
-    _layout_metrics,
     photo_thumbnail,
     render_filtered_photo_preview_jpeg,
     render_strip_preview_jpeg,
@@ -477,8 +476,7 @@ def setup_r2(request: Request, body: SetupR2Request) -> dict:
         cleanup_error = _r2_probe(candidate)
     except Exception as exc:  # noqa: BLE001 - shown to the person setting up
         raise HTTPException(400, _r2_setup_error(exc)) from exc
-    # A public bucket that was deleted in Cloudflare has nothing left to clean up.
-    if cleanup_error and "NoSuchBucket" not in str(cleanup_error):
+    if cleanup_error:
         buckets = " and ".join(filter(None, (candidate.bucket, candidate.public_bucket)))
         raise HTTPException(
             400,
@@ -761,7 +759,6 @@ def _publish_event(request: Request, event_id: str, regenerate: bool) -> EventSh
         try:
             archive = _event_archive(request, event_id)
             _publish_progress.update(stage="uploading", done=0, total=archive.stat().st_size)
-            archive_target = f"named-event-archive:{event.id}:{event.r2_folder}"
             token = f"{event.id}.{secrets.token_urlsafe(32)}"
             counted = threading.Lock()
 
@@ -771,11 +768,7 @@ def _publish_event(request: Request, event_id: str, regenerate: bool) -> EventSh
                     _publish_progress["done"] += amount
 
             try:
-                uploader = R2Uploader(config.r2)
-                # Left in the queue, an old ZIP delete would remove the ZIP uploaded next.
-                if storage.r2_deletion_pending(archive_target):
-                    request.app.state.upload_queue.carry_out_deletion(uploader, archive_target)
-                url = uploader.publish_event(
+                url = R2Uploader(config.r2).publish_event(
                     event.id,
                     event.name,
                     event.date,
@@ -786,7 +779,7 @@ def _publish_event(request: Request, event_id: str, regenerate: bool) -> EventSh
                 )
             except Exception as exc:
                 logger.exception("Publishing the gallery for event %s failed", event.id)
-                # shortcut: a power cut during the upload leaves its public ZIP until the event
+                # shortcut: a power cut during the upload leaves its ZIP until the event
                 # is deleted; save the token before the upload if that ever matters.
                 storage.queue_r2_deletion(f"event-share:{event.id}:{token}")
                 raise HTTPException(502, f"Could not publish the event gallery: {exc}") from exc
@@ -796,7 +789,11 @@ def _publish_event(request: Request, event_id: str, regenerate: bool) -> EventSh
         finally:
             _publish_progress.clear()
         # The old link goes only once the new one is saved.
-        replaced = [f"event-share:{event.id}:{event.share_token}"] if event.share_token else []
+        replaced = [
+            f"event-share:{event.id}:{event.share_token}",
+            # Where versions before 1.2.0 put the ZIP; its link would go on working.
+            f"named-event-archive:{event.id}:{event.r2_folder}",
+        ] if event.share_token else []
         storage.set_event_share(event.id, url, token, *replaced)
         if replaced:
             request.app.state.upload_queue.retry_pending_deletions_async()
@@ -836,7 +833,7 @@ def disable_event_share(request: Request, event_id: str) -> EventShareResponse:
             except Exception as exc:
                 logger.exception("Disabling the gallery for event %s failed", event.id)
                 raise HTTPException(502, f"Could not disable the gallery: {exc}") from exc
-        # Its ZIP has a link of its own that would keep working.
+        # A gallery shared before v1.2.0 kept its ZIP here, with a link that would go on working.
         storage.set_event_share(
             event.id, None, None, f"named-event-archive:{event.id}:{event.r2_folder}"
         )
@@ -870,7 +867,6 @@ def delete_event(request: Request, event_id: str) -> dict:
 
 def _template_response(template) -> TemplateResponse:
     w, h = strip_dimensions(template)
-    metrics = _layout_metrics(template.strip_layout)
     return TemplateResponse(
         id=template.id,
         name=template.name,
@@ -879,8 +875,8 @@ def _template_response(template) -> TemplateResponse:
         default=template.default,
         strip_width=w,
         strip_height=h,
-        photo_width=metrics["slot_w"],
-        photo_height=metrics["slot_h"],
+        photo_width=template.strip_layout["photo_width"],
+        photo_height=template.strip_layout["photo_height"],
         custom=template.custom,
         archived=template.archived,
         # Phone-made templates often share a name; when each was saved tells them apart.

@@ -418,6 +418,7 @@ def test_upload_summary_is_database_backed(storage):
     storage.create_session(event.id)  # walked away before the strip: nothing to upload
     storage.mark_session_finalized(storage.create_session(event.id).id)
     failed = storage.create_session(event.id)
+    storage.mark_session_finalized(failed.id)
     storage.update_session_upload(
         failed.id,
         "failed",
@@ -470,6 +471,32 @@ def test_deleted_photos_stay_deleted_after_a_power_cut(storage, monkeypatch, act
     assert list(storage.events_dir.parent.rglob("*.jpg")) == []
 
 
+@pytest.mark.parametrize("action", ["clear_event_photos", "delete_session"])
+def test_cloud_copies_still_go_when_power_is_cut_during_a_delete(storage, monkeypatch, action):
+    event = storage.create_event("Wedding", "2026-06-14", "classic")
+    session = storage.create_session(event.id)
+    storage.mark_session_finalized(session.id)
+    storage.set_event_share(event.id, "https://share.example", "token")
+    mark = storage._mark_deleted
+
+    def cut(folder):
+        mark(folder)
+        raise SystemExit("power cut")
+
+    monkeypatch.setattr(storage, "_mark_deleted", cut)
+    with pytest.raises(SystemExit):
+        getattr(storage, action)(session.id if action == "delete_session" else event.id)
+
+    restarted = Storage(storage.db_path, storage.events_dir)
+    queued = " ".join(restarted.pending_r2_deletions())
+    assert session.id in queued and f"event-share:{event.id}:token" in queued
+    assert restarted.get_event(event.id).share_url is None
+    # The strip is still listed, so the same delete can simply be repeated.
+    assert restarted.get_event(event.id).photo_count == 1
+    assert restarted.clear_event_photos(event.id)[0]
+    assert restarted.get_event(event.id).photo_count == 0
+
+
 def test_boot_removes_a_gallery_zip_cut_off_by_a_power_loss(storage):
     event = storage.create_event("Wedding", "2026-06-14", "classic")
     for name in ("download-all.zip", "download-all.zip.new"):
@@ -519,6 +546,80 @@ def test_damaged_database_page_loses_only_the_rows_on_it(storage):
     restarted.sweep_orphan_dirs()
     assert len(list(storage.events_dir.parent.rglob("strip.jpg"))) == 120
     assert Storage(storage.db_path, storage.events_dir).event_list_repaired is False
+
+
+def test_two_damaged_pages_do_not_lose_the_strips_between_them(storage):
+    event = storage.create_event("Wedding", "2026-06-14", "classic")
+    sessions = [storage.create_session(event.id) for _ in range(200)]
+    for number in (20, 180):
+        damage_page(storage.db_path, sessions[number].local_path)
+
+    kept = Storage(storage.db_path, storage.events_dir).list_event_sessions(event.id)
+
+    assert len(kept) > 160
+
+
+def test_strips_behind_a_long_gap_survive_a_damaged_page(storage):
+    old = storage.create_event("Old", "2026-01-01", "classic")
+    for _ in range(300):
+        storage.create_session(old.id)
+    event = storage.create_event("Wedding", "2026-06-14", "classic")
+    sessions = [storage.create_session(event.id) for _ in range(60)]
+    storage.clear_event_photos(old.id)
+    damage_page(storage.db_path, sessions[0].local_path)
+
+    kept = Storage(storage.db_path, storage.events_dir).list_event_sessions(event.id)
+
+    assert len(kept) > 30
+
+
+def test_repair_ends_when_a_page_holds_older_rows(storage):
+    event = storage.create_event("Wedding", "2026-06-14", "classic")
+    sessions = [storage.create_session(event.id) for _ in range(120)]
+    damage_page(storage.db_path, sessions[70].local_path)
+    data = bytearray(storage.db_path.read_bytes())
+    page = lambda number: data.index(sessions[number].local_path.encode()) // 4096 * 4096
+    # The page before the unreadable one still holds what an earlier page holds.
+    before = max(page(number) for number in range(70) if sessions[number].local_path.encode() in data)
+    data[before : before + 4096] = data[page(5) : page(5) + 4096]
+    storage.db_path.write_bytes(data)
+
+    kept = Storage(storage.db_path, storage.events_dir).list_event_sessions(event.id)
+
+    assert len(kept) > 60
+
+
+def test_an_index_that_does_not_match_is_repaired(storage):
+    event = storage.create_event("Wedding", "2026-06-14", "classic")
+    storage.create_session(event.id)
+    with sqlite3.connect(storage.db_path) as conn:
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        root = conn.execute("SELECT rootpage FROM sqlite_master WHERE name = 'sessions_event_strip_number'").fetchone()[0]
+    conn.close()
+    earlier = storage.db_path.read_bytes()[(root - 1) * 4096 : root * 4096]
+    storage.create_session(event.id)
+    with sqlite3.connect(storage.db_path) as conn:
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    conn.close()
+    data = bytearray(storage.db_path.read_bytes())
+    data[(root - 1) * 4096 : root * 4096] = earlier  # one lost write
+    storage.db_path.write_bytes(data)
+
+    repaired = Storage(storage.db_path, storage.events_dir)
+
+    assert repaired.event_list_repaired
+    assert len(repaired.list_event_sessions(event.id)) == 2
+
+
+def test_a_garbled_end_date_hides_no_event(storage):
+    event = storage.create_event("Wedding", "2026-06-14", "classic")
+    with storage._connect() as conn:
+        conn.execute("UPDATE events SET ends_at = '2026-06-1x'")
+
+    [listed] = storage.list_events()
+
+    assert listed.id == event.id and not listed.is_concluded()
+    assert listed.launch_until().isoformat(timespec="minutes")
 
 
 @pytest.mark.parametrize("lost_page", ["SQLite format 3", "Sam & Alex"])

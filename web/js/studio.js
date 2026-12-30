@@ -14,6 +14,7 @@ const OVERLAY_TOP = 1220;
 const MIN_VISIBLE = 24;
 const MAX_BLEED_SIDE = 1200;
 const MAX_TEXT_H = STRIP_H - FOOTER_TOP;
+const MIN_FONT = 12;
 const MAX_FONT = 180;
 const MAX_LAYERS = 24;
 const MAX_IMAGES = 8;
@@ -175,13 +176,15 @@ function resetHistory() {
 }
 function commit(replaceLast = false) {
   const next = snapshot();
-  if (next === historyStates[historyIndex]) return false;
+  if (next === historyStates[historyIndex]) return replaceLast;
   historyStates = historyStates.slice(0, historyIndex + (replaceLast ? 0 : 1));
-  historyStates.push(next);
+  // Back to the colour the visit started with: a second copy would make undo do nothing.
+  const added = historyStates.at(-1) !== next;
+  if (added) historyStates.push(next);
   if (historyStates.length > 40) historyStates.shift();
   historyIndex = historyStates.length - 1;
   saveDraft();
-  return true;
+  return added;
 }
 function restoreHistory(index) {
   if (index < 0 || index >= historyStates.length) return;
@@ -409,7 +412,7 @@ function clamp(layer) {
   const max = maxSize(layer);
   layer.w = Math.min(max.w, Math.max(8, layer.w));
   layer.h = Math.min(max.h, Math.max(8, layer.h));
-  if (layer.type === "text") layer.font_size = Math.min(MAX_FONT, layer.font_size);
+  if (layer.type === "text") layer.font_size = Math.min(MAX_FONT, Math.max(MIN_FONT, layer.font_size));
   const visibleW = layer.type === "text" ? layer.w : Math.min(layer.w, MIN_VISIBLE);
   const visibleH = layer.type === "text" ? layer.h : Math.min(layer.h, MIN_VISIBLE);
   layer.x = Math.min(STRIP_W - visibleW, Math.max(visibleW - layer.w, layer.x));
@@ -456,7 +459,7 @@ function trackDrag(element, event, layer, resizing, tapped = layer) {
     const dx = (move.clientX - from.x) / scale;
     const dy = (move.clientY - from.y) / scale;
     if (resizing) {
-      const minimum = Math.max(24 / start.w, 16 / start.h, layer.type === "text" ? 12 / start.font_size : 0);
+      const minimum = Math.max(24 / start.w, 16 / start.h, layer.type === "text" ? MIN_FONT / start.font_size : 0);
       const maximum = layer.type === "text"
         ? Math.min(growth(start), (STRIP_W - start.x) / start.w, (STRIP_H - start.y) / start.h)
         : growth(start);
@@ -581,7 +584,7 @@ function swatchField(label, value, paint) {
       input.oninput = () => pick(input.value);
       input.onchange = () => {
         paint(input.value);
-        sameVisit = commit(sameVisit) || sameVisit; // One visit to the picker is one undo step.
+        sameVisit = commit(sameVisit); // One visit to the picker is one undo step.
         pick(input.value);
       };
       show(value);
@@ -726,7 +729,7 @@ function renderEditSheet() {
     colour = swatchField("Colour", layer.fill, (hex) => { layer.fill = hex; paintLayer(layer); });
     fields += colour.html + FAINT_NOTE;
     fields += `<div class="field"><span class="field-label">Font</span><div class="font-browser" role="group" aria-label="Fonts">${state.fonts.map((font) => `<button class="font-option" type="button" data-font="${escapeHtml(font.id)}" aria-pressed="${font.id === layer.font}" style="font-family:'${escapeHtml(fontName(font.id))}',sans-serif"><strong>Ag</strong><span>${escapeHtml(font.name)}</span></button>`).join("")}</div></div>`;
-    fields += sliderField("Size", "font_size", 12, Math.floor(layer.font_size * growth(layer)), layer.font_size);
+    fields += sliderField("Size", "font_size", MIN_FONT, Math.floor(layer.font_size * growth(layer)), layer.font_size);
     fields += `<div class="field-pair">${segmented("Align", "align", [["left", icon("alignLeft"), "Align left"], ["center", icon("alignCenter"), "Align centre"], ["right", icon("alignRight"), "Align right"]], layer.align)}
       ${segmented("Letters", "uppercase", [["false", "Aa", "As typed"], ["true", "AA", "All capitals"]], layer.uppercase)}</div>`;
     fields += `<p class="sheet-note">Shows ${field ? field.detail.toLowerCase() : "event text"} on each strip.</p>`;
@@ -818,10 +821,11 @@ function canAddImage() {
   showStatus(`A template can hold up to ${MAX_IMAGES} images. Delete one to add another.`, "error");
   return false;
 }
-function addLayer(layer) {
+function addLayer(layer, position) {
   // New shapes and images go behind the words, so they never cover a name or date.
   const firstText = state.layers.findIndex((item) => item.type === "text");
-  state.layers.splice(layer.type === "text" || firstText < 0 ? state.layers.length : firstText, 0, layer);
+  position ??= layer.type === "text" || firstText < 0 ? state.layers.length : firstText;
+  state.layers.splice(position, 0, layer);
   selectedId = layer.id;
   sheetMode = "edit";
   commit();
@@ -869,7 +873,7 @@ function duplicateLayer(layer) {
   if (!canAddLayer()) return;
   const copy = { ...layer, id: id(layer.type), x: layer.x + 20, y: layer.y + 20 };
   clamp(copy);
-  addLayer(copy);
+  addLayer(copy, state.layers.indexOf(layer) + 1);
 }
 function deleteLayer(layer) {
   state.layers = state.layers.filter((item) => item.id !== layer.id);

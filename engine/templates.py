@@ -40,7 +40,8 @@ class TemplateRegistry:
             if not root.exists():
                 continue
             for path in root.iterdir():
-                if not path.is_dir() or not (path / "template.json").exists():
+                # A hidden folder is a save that a power cut stopped halfway.
+                if path.name.startswith(".") or not (path / "template.json").exists():
                     continue
                 template = self._load_path(path, custom=custom)
                 if include_archived or not template.archived:

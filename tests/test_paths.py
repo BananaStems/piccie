@@ -1,6 +1,7 @@
 from engine.paths import (
     r2_event_archive_key,
     r2_event_gallery_key,
+    r2_event_share_archive_key,
     r2_event_session_page_key,
     r2_event_strip_key,
     r2_named_event_archive_key,
@@ -30,6 +31,9 @@ def test_private_event_keys():
     assert r2_event_gallery_key(event, token).startswith(f"events/{event}/shares/")
     assert r2_event_gallery_key(event, token).endswith(".html")
     assert token not in r2_event_gallery_key(event, token)
+    archive = r2_event_share_archive_key(event, token)
+    assert archive.startswith(f"events/{event}/shares/") and archive.endswith("/download-all.zip")
+    assert archive != r2_event_share_archive_key(event, "another") and token not in archive
 
 
 def test_named_event_media_keys_are_human_readable_and_stably_indexed():

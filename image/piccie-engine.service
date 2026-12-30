@@ -32,7 +32,7 @@ ExecStartPre=+/bin/sh -c 'chown pi:pi /data 2>/dev/null || true'
 # Points /data/app/current at the right code: the image's own after a system
 # update, or the release that worked when power was cut during deploy.sh.
 # '-' keeps a failure here from blocking the engine.
-ExecStartPre=-+/usr/local/sbin/piccie-restore-release
+ExecStartPre=-/usr/local/sbin/piccie-restore-release
 ExecStart=/opt/piccie/venv/bin/python -m engine.main
 Restart=always
 RestartSec=3

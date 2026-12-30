@@ -174,6 +174,14 @@ def test_images_are_on_disk_before_the_template_appears(tmp_path, monkeypatch):
     assert {path.stat().st_ino for path in [*written, template.path.parent]} <= synced
 
 
+def test_a_save_cut_off_by_a_power_loss_is_not_listed(tmp_path):
+    registry = TemplateRegistry(custom_templates_dir=tmp_path / "custom")
+    half = tmp_path / "custom" / ".install-abc"
+    half.mkdir()
+    (half / "template.json").write_text('{"id": "half", "name": "Half"}')
+    assert "Half" not in [template.name for template in registry.list_templates()]
+
+
 def test_font_download_cut_short_is_refused(tmp_path, monkeypatch):
     font = (TEMPLATES_DIR / "love/assets/GreatVibes-Regular.ttf").read_bytes()
 

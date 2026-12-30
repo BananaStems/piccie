@@ -4,7 +4,8 @@
 # Runs late each boot via piccie-bootdiag.service and keeps the prior snapshot.
 set +e
 
-mkdir -p /data/diag 2>/dev/null
+# User pi owns /data, so everything there is written as pi: root would follow a planted link.
+runuser -u pi -- mkdir -p /data/diag 2>/dev/null
 CURRENT=/data/diag/piccie-boot-diag.txt
 PREVIOUS=/data/diag/piccie-boot-diag.previous.txt
 COUNT_FILE=/data/diag/piccie-boot-count
@@ -14,7 +15,8 @@ fi
 COUNT="$(cat "${COUNT_FILE}" 2>/dev/null)"
 case "${COUNT}" in *[!0-9]*|"") COUNT=0;; esac
 COUNT=$((COUNT + 1))
-printf '%s\n' "${COUNT}" >"${COUNT_FILE}" 2>/dev/null
+runuser -u pi -- rm -f "${COUNT_FILE}" 2>/dev/null # older images wrote it as root
+printf '%s\n' "${COUNT}" | runuser -u pi -- tee "${COUNT_FILE}" >/dev/null 2>&1
 TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 TMP="$(mktemp 2>/dev/null || echo /tmp/pbdiag.$$)"
 
@@ -62,7 +64,7 @@ TMP="$(mktemp 2>/dev/null || echo /tmp/pbdiag.$$)"
 } > "${TMP}" 2>&1
 
 # SSH-readable copy on /data (always).
-cp -f "${TMP}" "${CURRENT}" 2>/dev/null
+runuser -u pi -- tee "${CURRENT}" <"${TMP}" >/dev/null 2>&1
 # Mac-readable copy on the FAT partition, only when the engine is down (no SSH
 # may be possible then). Writing the kernel's partition every boot risks it.
 systemctl is-active --quiet piccie-engine ||
