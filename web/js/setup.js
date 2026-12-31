@@ -3,6 +3,8 @@ const CODE_KEY = "piccie-setup-code";
 const $ = (id) => document.getElementById(id);
 let code = normalizeCode(location.hash.slice(1)) || sessionStorage.getItem(CODE_KEY) || "";
 let state = null;
+// A newly scanned code can land in the tab that is already open, which does not reload by itself.
+addEventListener("hashchange", () => location.reload());
 
 function normalizeCode(value) {
   const letters = String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");

@@ -152,7 +152,7 @@ export function renderTemplatesScreen({ app, state, render, api, escapeHtml, sho
     const overlay = document.createElement("div");
     overlay.className = "confirm-overlay";
     overlay.innerHTML = `<section class="wide-panel template-pair-panel" role="dialog" aria-modal="true" aria-labelledby="template-pair-title">
-      <div class="template-pair-copy"><h2 id="template-pair-title">Continue on your phone</h2><p>Keep your phone on the same Wi-Fi as the booth. Creating a new code will replace this one.</p><code>${escapeHtml(url)}</code></div>
+      <div class="template-pair-copy"><h2 id="template-pair-title">Continue on your phone</h2><p>${state.status?.wifi_ssid ? `Connect your phone to the booth's Wi-Fi, “${escapeHtml(state.status.wifi_ssid)}”.` : "Keep your phone on the same Wi-Fi as the booth."} Creating a new code will replace this one.</p><code>${escapeHtml(url)}</code></div>
       <img src="/api/qr?data=${encodeURIComponent(url)}" alt="QR code to open Template Studio" />
       <button class="btn" type="button">Done</button>
     </section>`;

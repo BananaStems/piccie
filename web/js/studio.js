@@ -7,6 +7,9 @@ if (tokenFromLink) {
 }
 const token = tokenFromLink || sessionStorage.getItem("piccie-studio-token") || "";
 
+// A newly scanned code can land in the tab that is already open, which does not reload by itself.
+addEventListener("hashchange", () => location.reload());
+
 const DRAFT_KEY = "piccie-template-draft-v1";
 // Mirrors engine/template_packages.py: print size, editable zones and limits.
 const STRIP_W = 600;

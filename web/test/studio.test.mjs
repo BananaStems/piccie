@@ -36,6 +36,11 @@ test("expired links and lost Wi-Fi get a clear blocking message", () => {
   assert.match(js, /Can't reach the booth/);
 });
 
+test("a new code scanned into an open page loads the new link", async () => {
+  const setup = await readFile(new URL("../js/setup.js", import.meta.url), "utf8");
+  for (const page of [js, setup]) assert.match(page, /addEventListener\("hashchange", \(\) => location\.reload\(\)\)/);
+});
+
 test("icons are drawn SVG, not text glyphs", () => {
   assert.doesNotMatch(html, /[↶↷＋○◐▱×]/);
 });
