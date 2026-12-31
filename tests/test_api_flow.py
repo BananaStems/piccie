@@ -492,6 +492,9 @@ def test_phone_studio_pairs_installs_and_archives_template(client, monkeypatch):
     with pytest.raises(FileNotFoundError):
         app.state.templates.load(template_id)
 
+    # Deleted while the phone still had it open.
+    assert test_client.put(f"/api/studio/templates/{template_id}", headers=headers, json={}).status_code == 404
+
     replacement = test_client.post("/api/templates/pair")
     replacement_token = replacement.json()["url"].split("#token=", 1)[1]
     assert replacement_token != token
@@ -500,6 +503,70 @@ def test_phone_studio_pairs_installs_and_archives_template(client, monkeypatch):
         "/api/studio/bootstrap",
         headers={"X-Studio-Token": replacement_token},
     ).status_code == 200
+
+
+def test_phone_studio_edits_a_saved_template(client):
+    test_client, app = client
+    headers = {"X-Studio-Token": test_client.post("/api/templates/pair").json()["url"].split("#token=", 1)[1]}
+    shape = {"id": "bar", "type": "shape", "x": 0, "y": 1400, "w": 600, "h": 40, "fill": "#df6c3f", "radius": 0}
+    body = {"name": "Party", "background": "#ffffff", "assets": [], "layers": [shape]}
+    saved = test_client.post("/api/studio/templates", headers=headers, json=body).json()
+    url = f"/api/studio/templates/{saved['id']}"
+    event = app.state.storage.create_event("Uses it", "2099-08-01", saved["id"])
+
+    opened = test_client.get(url, headers=headers).json()
+    assert opened == {**body, "created_at": saved["created_at"]}
+    opened["background"] = "#2f4a6b"
+    updated = test_client.put(url, headers=headers, json=opened)
+    assert updated.status_code == 200
+    assert updated.json()["id"] == saved["id"]
+    # The phone tells by this that its unsaved changes belong to an older version.
+    assert updated.json()["created_at"] > saved["created_at"]
+    assert app.state.templates.load(event.template_id).colors["strip_background"] == "#2f4a6b"
+    assert len([item for item in app.state.templates.list_templates() if item.custom]) == 1
+
+    assert test_client.put(url, headers=headers, json={**body, "layers": []}).status_code == 400
+    for call in (test_client.get, lambda path, headers: test_client.put(path, headers=headers, json=body)):
+        assert call("/api/studio/templates/classic", headers=headers).status_code == 404
+        assert call("/api/studio/templates/gone", headers=headers).status_code == 404
+        assert call(url, headers={"X-Studio-Token": "wrong"}).status_code == 401
+
+
+def test_phone_saves_land_in_order_and_never_revive_a_deleted_template(client, monkeypatch):
+    test_client, app = client
+    headers = {"X-Studio-Token": test_client.post("/api/templates/pair").json()["url"].split("#token=", 1)[1]}
+    shape = {"id": "bar", "type": "shape", "x": 0, "y": 1400, "w": 600, "h": 40, "fill": "#df6c3f", "radius": 0}
+    body = {"name": "Party", "background": "#ffffff", "assets": [], "layers": [shape]}
+    template_id = test_client.post("/api/studio/templates", headers=headers, json=body).json()["id"]
+    url = f"/api/studio/templates/{template_id}"
+
+    install, started, finish = app.state.templates.install, threading.Event(), threading.Event()
+
+    def slow_install(folder, *args, **kwargs):  # Stands in for a slow font download.
+        if not started.is_set():
+            started.set()
+            finish.wait(5)
+        install(folder, *args, **kwargs)
+
+    monkeypatch.setattr(app.state.templates, "install", slow_install)
+    save = lambda colour: test_client.put(url, headers=headers, json={**body, "background": colour})  # noqa: E731
+    first, second = (threading.Thread(target=save, args=(colour,)) for colour in ("#111111", "#222222"))
+    first.start()
+    assert started.wait(5)
+    second.start()
+    second.join(0.3)
+    finish.set()
+    first.join(5)
+    second.join(5)
+    assert app.state.templates.load(template_id).colors["strip_background"] == "#222222"
+
+    def deleted_meanwhile(folder, *args, **kwargs):
+        assert test_client.delete(f"/api/templates/{template_id}").status_code == 204
+        install(folder, *args, **kwargs)
+
+    monkeypatch.setattr(app.state.templates, "install", deleted_meanwhile)
+    assert save("#333333").status_code == 404
+    assert not [item for item in app.state.templates.list_templates() if item.custom]
 
 
 VALID_R2 = {

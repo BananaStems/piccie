@@ -1,6 +1,8 @@
-const tokenFromLink = new URL(location.href).hash.match(/(?:^#|&)token=([^&]+)/)?.[1] || "";
+const link = new URLSearchParams(location.hash.slice(1));
+const tokenFromLink = link.get("token") || "";
 if (tokenFromLink) {
   sessionStorage.setItem("piccie-studio-token", tokenFromLink);
+  sessionStorage.setItem("piccie-studio-template", link.get("template") || "");
   history.replaceState(null, "", location.pathname);
 }
 const token = tokenFromLink || sessionStorage.getItem("piccie-studio-token") || "";
@@ -105,10 +107,15 @@ let sheetSwipe = null;
 let statusTimer = null;
 let historyStates = [];
 let historyIndex = 0;
-// The name and design last sent to the booth; null until the first save.
+// The template on the booth that Save changes; empty while the design is new.
+let templateId = sessionStorage.getItem("piccie-studio-template") || "";
+// When the booth last stored it, and the name and design it stored.
+let savedAt = null;
 let savedKey = null;
 let saving = false;
 let draftWarned = false;
+let deletedOnBooth = false;
+let unanswered = false; // A save went out and its answer never came, so the booth may have it.
 let nameInvalid = false;
 let confirmingReset = false;
 
@@ -199,10 +206,19 @@ function restoreHistory(index) {
   saveDraft();
   render();
 }
+// Each template keeps its own unsaved changes, apart from a new design.
+function draftKey() { return templateId ? `${DRAFT_KEY}:${templateId}` : DRAFT_KEY; }
+function clearDraft() {
+  try { localStorage.removeItem(draftKey()); } catch { /* Storage unavailable. */ }
+}
 function saveDraft() {
+  if (savedKey === saveKey()) {
+    clearDraft();
+    return;
+  }
   try {
     const design = { background: state.background, layers: state.layers, assets: usedAssets() };
-    localStorage.setItem(DRAFT_KEY, JSON.stringify({ version: 1, name: templateName, saved: savedKey, design }));
+    localStorage.setItem(draftKey(), JSON.stringify({ version: 1, name: templateName, savedAt, unanswered, design }));
   } catch {
     if (!draftWarned) {
       draftWarned = true;
@@ -210,17 +226,28 @@ function saveDraft() {
     }
   }
 }
-function restoreDraft() {
+function readDraft() {
   try {
-    const draft = JSON.parse(localStorage.getItem(DRAFT_KEY));
-    if (draft?.version !== 1 || !Array.isArray(draft.design?.layers)) return false;
-    templateName = draft.name === "Untitled template" ? "" : (draft.name || "");
-    savedKey = typeof draft.saved === "string" ? draft.saved : null;
-    state.background = draft.design.background || "#ffffff";
-    state.assets = Array.isArray(draft.design.assets) ? draft.design.assets : [];
-    state.layers = draft.design.layers;
-    return true;
-  } catch { return false; }
+    const draft = JSON.parse(localStorage.getItem(draftKey()));
+    if (draft?.version !== 1 || !Array.isArray(draft.design?.layers)) return null;
+    // Engine 1.2.0 kept the draft of a design it had already saved.
+    const { background, layers } = draft.design;
+    return draft.saved === `${draft.name?.trim()}\n${JSON.stringify({ background, layers })}` ? null : draft;
+  } catch { return null; }
+}
+function openDesign(name, design) {
+  templateName = name === "Untitled template" ? "" : (name || "");
+  state.background = design.background || "#ffffff";
+  state.assets = Array.isArray(design.assets) ? design.assets : [];
+  state.layers = design.layers;
+}
+function setTemplate(boothId, storedAt = null, key = null) {
+  templateId = boothId;
+  savedAt = storedAt;
+  savedKey = key;
+  deletedOnBooth = false;
+  unanswered = false;
+  sessionStorage.setItem("piccie-studio-template", boothId);
 }
 
 /* Canvas sizing, zoom and keeping the edited item in view */
@@ -397,8 +424,7 @@ function renderChrome() {
   const unchanged = savedKey === saveKey();
   saveButton.disabled = saving || unchanged;
   saveButton.classList.toggle("is-saved", unchanged);
-  // Each save adds a template to the booth, so a second one is a copy.
-  saveButton.innerHTML = saving ? "Saving…" : unchanged ? `${icon("check")}Saved` : savedKey !== null ? "Save copy" : "Save";
+  saveButton.innerHTML = saving ? "Saving…" : unchanged ? `${icon("check")}Saved` : "Save";
 }
 
 /* Direct manipulation on the strip */
@@ -670,8 +696,10 @@ function renderDesignSheet() {
     ${confirmingReset
       ? `<div class="reset-confirm"><p>Start again from a blank footer? This clears the design on this phone. Templates already saved to the booth stay there.</p>
           <div class="action-row"><button class="action-button" type="button" id="reset-cancel">Keep this design</button><button class="action-button is-primary" type="button" id="reset-confirm">Start new</button></div></div>`
-      : '<div class="action-row"><button class="action-button" type="button" id="reset-template">Start a new template</button></div>'}`;
+      : `<div class="action-row">${templateId ? '<button class="action-button" type="button" id="save-copy">Save as a copy</button>' : ""}<button class="action-button" type="button" id="reset-template">Start a new template</button></div>`}`;
   footer.bind(sheetContent);
+  const copyButton = document.getElementById("save-copy");
+  if (copyButton) copyButton.onclick = () => save(true);
   const nameInput = document.getElementById("template-name");
   nameInput.oninput = () => {
     templateName = nameInput.value;
@@ -892,19 +920,23 @@ function moveLayer(direction) {
   render();
 }
 function startNewTemplate() {
-  state.background = "#ffffff";
-  state.assets = [];
-  state.layers = defaultLayers();
-  templateName = "";
+  if (saving) { // Its answer would tie the blank design to the template being saved.
+    showStatus("Still saving. Try again in a moment.");
+    return;
+  }
+  clearDraft();
+  setTemplate("");
+  // A new design left unsaved before this template was opened isn't on screen, so never drop it.
+  const draft = readDraft();
+  if (draft) openDesign(draft.name, draft.design);
+  else openDesign("", { layers: defaultLayers() });
   selectedId = null;
-  savedKey = null;
   nameInvalid = false;
   confirmingReset = false;
-  try { localStorage.removeItem(DRAFT_KEY); } catch { /* Storage unavailable. */ }
   resetHistory();
   setSheet(phoneLayout.matches ? null : "design");
   fitStrip(true);
-  showStatus("New template started.");
+  showStatus(draft ? "Here is the new design you hadn't saved yet." : "New template started.");
 }
 
 /* Images from the phone */
@@ -992,13 +1024,19 @@ function showBlocker(title, text, retry = false) {
 function linkExpired() {
   showBlocker(
     "This Studio link has expired",
-    "On the booth, open Templates and tap Create on phone, then scan the new code. Your design stays on this phone.",
+    templateId
+      ? "On the booth, open Templates, tap this template and then Edit on phone, and scan the new code. Your changes stay on this phone."
+      : "On the booth, open Templates and tap Create on phone, then scan the new code. Your design stays on this phone.",
   );
 }
+const DELETED = "This template was deleted from the booth. Tap Save to add it again.";
 const OFFLINE = "Can't reach the booth. Check this phone is on the same Wi-Fi as the booth, then try again.";
 
-saveButton.onclick = async () => {
-  const name = templateName.trim();
+async function save(asCopy = false) {
+  if (saving) return;
+  const typed = templateName.trim();
+  // A copy needs a name of its own, or the two look the same on the booth.
+  const name = asCopy && typed && savedKey?.startsWith(`${typed}\n`) ? `${[...typed].slice(0, 75).join("")} copy` : typed;
   if (!name) {
     nameInvalid = true;
     setSheet("design");
@@ -1010,34 +1048,53 @@ saveButton.onclick = async () => {
     return;
   }
   // Taken before sending: edits made while the upload runs are not on the booth.
-  const sent = saveKey();
+  const sent = `${name}\n${snapshot()}`;
+  const target = asCopy || deletedOnBooth ? "" : templateId;
   saving = true;
+  unanswered = Boolean(target);
+  if (target) saveDraft();
   renderChrome();
   try {
-    const response = await fetch("/api/studio/templates", {
-      method: "POST",
+    const response = await fetch(`/api/studio/templates${target && `/${target}`}`, {
+      method: target ? "PUT" : "POST",
       headers: { "Content-Type": "application/json", "X-Studio-Token": token },
       body: JSON.stringify({ name, background: state.background, layers: state.layers, assets: usedAssets() }),
     });
+    const result = await response.json().catch(() => ({}));
+    if (response.ok && !result.id) throw new TypeError("The answer was cut off");
+    unanswered = false;
+    if (target) saveDraft();
     if (response.status === 401) {
       linkExpired();
       return;
     }
-    const result = await response.json().catch(() => ({}));
+    if (target && response.status === 404) {
+      deletedOnBooth = true;
+      savedKey = null;
+      saveDraft();
+      throw new Error(DELETED);
+    }
     if (!response.ok) throw new Error(result.detail || "The booth couldn't save this template. Try again.");
-    savedKey = sent;
-    saveDraft();
-    showStatus(`“${result.name}” is on the booth. Pick it when you set up an event.`, "success");
+    if (templateName.trim() === typed) templateName = name;
+    clearDraft();
+    setTemplate(result.id, result.created_at, sent);
+    saveDraft(); // Edits made while it was sending.
+    showStatus(target
+      ? `“${result.name}” is updated. Its events use the new design from the next strip.`
+      : `“${result.name}” is on the booth. Pick it when you set up an event.`, "success");
   } catch (error) {
     showStatus(error instanceof TypeError ? OFFLINE : error.message, "error");
   } finally {
     saving = false;
+    // Shows the new name and "Save as a copy", but never under a finger that is typing.
+    if (sheetMode === "design" && !document.activeElement?.matches("input")) renderSheet();
     renderChrome();
   }
-};
+}
 
 /* Wiring and start-up */
 
+saveButton.onclick = () => save();
 document.getElementById("view-footer").onclick = () => setView("footer");
 document.getElementById("view-full").onclick = () => setView("full");
 document.getElementById("close-sheet").onclick = () => setSheet(null);
@@ -1086,6 +1143,7 @@ async function start() {
     linkExpired();
     return;
   }
+  if (templateId) showBlocker("Opening your template", "This takes a moment.");
   try {
     const response = await fetch("/api/studio/bootstrap", { headers: { "X-Studio-Token": token } });
     if (response.status === 401) {
@@ -1095,16 +1153,36 @@ async function start() {
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail);
     state.fonts = data.fonts;
-    const recovered = restoreDraft();
+    let draft = readDraft();
+    if (templateId) {
+      const opened = await fetch(`/api/studio/templates/${templateId}`, { headers: { "X-Studio-Token": token } });
+      if (opened.status === 404) {
+        if (!draft) {
+          showBlocker("This template isn't on the booth any more", "On the booth, open Templates and choose another one.");
+          return;
+        }
+        deletedOnBooth = true;
+      } else {
+        const saved = await opened.json();
+        if (!opened.ok) throw new Error(saved.detail);
+        openDesign(saved.name, saved);
+        setTemplate(templateId, saved.created_at, saveKey());
+        // Changes made to an older version would undo what was saved since.
+        if (draft?.savedAt !== savedAt && !draft?.unanswered) draft = null;
+      }
+    }
+    if (draft) openDesign(draft.name, draft.design);
     resetHistory();
     render();
     fitStrip(true);
-    if (recovered && savedKey === saveKey()) {
-      showStatus(`“${templateName}” is already on the booth. Change it to save a copy, or start a new template from Template.`);
-    } else if (recovered) {
+    document.getElementById("studio-blocker").hidden = true;
+    if (deletedOnBooth) {
+      showStatus(DELETED, "error");
+    } else if (templateId) {
+      showStatus(`${draft ? "Your unsaved changes are back. " : ""}When you save, every event that uses this template gets the new design.`);
+    } else if (draft) {
       showStatus("Your draft is back where you left it.", "success");
     }
-    renderChrome();
   } catch {
     showBlocker("Can't reach the booth", OFFLINE, true);
   }

@@ -2857,6 +2857,12 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   gap: var(--admin-gap-sm);
 }
 
+.template-detail-actions .btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-inline: var(--space-3);
+}
+
 .template-manager-empty {
   grid-column: 1 / -1;
   margin: var(--space-6) 0;

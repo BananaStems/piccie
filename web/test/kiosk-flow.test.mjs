@@ -312,3 +312,38 @@ test("the gallery shows no QR code for a link that no longer works", async () =>
   assert.match(gallery(null), /Link expired/);
   assert.doesNotMatch(gallery(null), /qr\?data=/);
 });
+
+test("only your own templates can be edited, each with its own phone link and a fresh picture", async () => {
+  const { renderTemplatesScreen } = await import("../js/screens/templates.js");
+  const { api } = await import("../js/api.js");
+  engine["POST /templates/pair"] = () => ({ url: "http://booth/studio.html#token=t" });
+  const own = { id: "party-1", name: "Party", custom: true, archived: false, created_at: "2099-01-01T10:00:00+00:00" };
+  const state = { view: "templates", events: [], templates: [own, { id: "classic", name: "Classic", custom: false, archived: false }] };
+  const cards = [element(), element()];
+  cards[0].dataset = { template: "party-1" };
+  cards[1].dataset = { template: "classic" };
+  const app = page("app");
+  app.querySelectorAll = () => cards;
+  renderTemplatesScreen({
+    app, api, render() {}, escapeHtml: String, showConfirm: async () => true, state,
+  });
+  assert.match(app.innerHTML, /party-1\/preview[^"]*&v=2099-01-01T10%3A00%3A00%2B00%3A00"/);
+  engine["GET /templates"] = () => [{ ...own, created_at: "2099-01-01T11:11:11+00:00" }, state.templates[1]]; // Saved on the phone since.
+  await cards[1].onclick();
+  assert.doesNotMatch(created.at(-1).innerHTML, /Edit on phone/);
+  await cards[0].onclick();
+  const detail = created.at(-1);
+  assert.match(detail.innerHTML, /Edit on phone/);
+  assert.match(detail.innerHTML, /&v=2099-01-01T11%3A11%3A11/);
+  await detail.querySelector('[data-action="edit"]').onclick();
+  await settle();
+  assert.match(created.at(-1).innerHTML, /studio\.html#token=t&template=party-1/);
+
+  // A panel closed before the code is ready must not bring it up later.
+  await cards[0].onclick();
+  const closed = created.at(-1);
+  const pairing = closed.querySelector('[data-action="edit"]').onclick();
+  closed.querySelector('[data-action="close"]').onclick();
+  await pairing;
+  assert.equal(created.at(-1), closed);
+});

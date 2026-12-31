@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import io
-import os
 import re
 import shutil
 import tempfile
@@ -12,8 +12,8 @@ from pathlib import Path
 
 from PIL import Image, ImageFont
 
-from engine.atomicio import fsync_dir, write_bytes_atomic, write_json_atomic
-from engine.templates import TemplateRegistry
+from engine.atomicio import write_bytes_atomic, write_json_atomic
+from engine.templates import Template, TemplateRegistry
 
 STRIP_WIDTH = 600
 STRIP_HEIGHT = 1800
@@ -61,12 +61,18 @@ def _safe_id(value: str, fallback: str) -> str:
     return slug or fallback
 
 
+def _clean_text(value, limit: int) -> str:
+    # Half an emoji can't be written as UTF-8 and would break every later template list.
+    return str(value or "").encode("utf-8", "ignore").decode().strip()[:limit]
+
+
 def _number(value, name: str, minimum: float, maximum: float) -> float:
     try:
         number = float(value)
     except (TypeError, ValueError) as exc:
         raise ValueError(f"Invalid {name}") from exc
-    if not minimum <= number <= maximum:
+    # Sizes are stored rounded, so an item at the edge can come back a hair over it.
+    if not minimum - 0.02 <= number <= maximum + 0.02:
         raise ValueError(f"Invalid {name}")
     return number
 
@@ -132,8 +138,57 @@ def _download_font(font_id: str, destination: Path) -> str:
     return f"fonts/{font_id}.ttf"
 
 
-def install_template(registry: TemplateRegistry, payload: dict) -> str:
-    name = str(payload.get("name", "")).strip()[:80]
+def _reuse_font(font_id: str, source: Path, destination: Path) -> str | None:
+    """Take a font from the template being edited, so saving it needs no download."""
+    font = f"fonts/{font_id}.ttf"
+    if not (source / font).is_file():
+        return None
+    for name in (font, f"licenses/{font_id}-OFL.txt"):
+        if (source / name).is_file():
+            write_bytes_atomic(destination / name, (source / name).read_bytes())
+    return font
+
+
+def _shrunk(data: bytes) -> bytes:
+    """Engine 1.0 took bigger images than a save may hold now."""
+    with contextlib.suppress(OSError), Image.open(io.BytesIO(data)) as image:
+        if max(image.size) > MAX_ASSET_SIDE:
+            kind = image.format
+            image.thumbnail((MAX_ASSET_SIDE, MAX_ASSET_SIDE))
+            smaller = io.BytesIO()
+            image.save(smaller, kind)
+            return smaller.getvalue()
+    return data
+
+
+def read_design(template: Template) -> dict:
+    """A saved template as Template Studio sent it, so it can be opened again."""
+    layers = []
+    assets = {}
+    for saved in template.strip_layout["footer"]["layers"]:
+        x, y, w, h = saved["box"]
+        layer = {**saved, "x": x, "y": y, "w": w, "h": h}
+        del layer["box"]
+        if layer["type"] == "image":
+            path = template.path / layer["asset"]
+            if not path.is_file():  # Lost to card damage; strips print without it too.
+                continue
+            layer["asset"] = path.stem
+            kind = "png" if path.suffix == ".png" else "jpeg"
+            data = base64.b64encode(_shrunk(path.read_bytes())).decode()
+            assets[path.stem] = {"id": path.stem, "data": f"data:image/{kind};base64,{data}"}
+        layers.append(layer)
+    return {
+        "name": template.name,
+        "background": template.colors["strip_background"],
+        "layers": layers,
+        "assets": list(assets.values()),
+    }
+
+
+def install_template(registry: TemplateRegistry, payload: dict, replace: Template | None = None) -> str:
+    """Save a design from Template Studio as a new template, or over `replace`."""
+    name = _clean_text(payload.get("name"), 80)
     if not name:
         raise ValueError("Template name is required")
     layers = payload.get("layers")
@@ -143,7 +198,7 @@ def install_template(registry: TemplateRegistry, payload: dict) -> str:
     if not isinstance(assets, list) or len(assets) > MAX_ASSETS:
         raise ValueError(f"Templates can contain at most {MAX_ASSETS} images")
 
-    template_id = f"{_safe_id(name, 'template')}-{uuid.uuid4().hex[:8]}"
+    template_id = replace.id if replace else f"{_safe_id(name, 'template')}-{uuid.uuid4().hex[:8]}"
     root = registry.custom_templates_dir
     root.mkdir(parents=True, exist_ok=True)
     temporary = Path(tempfile.mkdtemp(prefix=".install-", dir=root))
@@ -190,7 +245,8 @@ def install_template(registry: TemplateRegistry, payload: dict) -> str:
                 if font_id not in _FONT_BY_ID:
                     raise ValueError("Unknown font")
                 if font_id not in font_specs:
-                    font_specs[font_id] = _download_font(font_id, temporary)
+                    reused = replace and _reuse_font(font_id, replace.path, temporary)
+                    font_specs[font_id] = reused or _download_font(font_id, temporary)
                 layer.update(
                     source=source,
                     font=font_id,
@@ -206,6 +262,8 @@ def install_template(registry: TemplateRegistry, payload: dict) -> str:
                 layer.update(asset=asset_paths[asset_id], fit="contain")
             else:
                 layer.update(fill=_color(raw.get("fill"), "#df6c3f"), radius=round(_number(raw.get("radius", 0), "corner radius", 0, MAX_BLEED_SIDE / 2), 2))
+            if kind != "text" and raw.get("name"):  # What the phone calls it in its list.
+                layer["name"] = _clean_text(raw["name"], 40)
             clean_layers.append(layer)
 
         background = _color(payload.get("background"), "#ffffff")
@@ -225,8 +283,7 @@ def install_template(registry: TemplateRegistry, payload: dict) -> str:
             },
         )
         write_json_atomic(temporary / "strip_layout.json", {"footer": {"layers": clean_layers}})
-        os.replace(temporary, root / template_id)
-        fsync_dir(root)
+        registry.install(temporary, template_id, replace=replace is not None)
         return template_id
     except Exception:
         shutil.rmtree(temporary, ignore_errors=True)

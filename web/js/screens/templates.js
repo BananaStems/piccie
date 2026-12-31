@@ -7,7 +7,8 @@ export function renderTemplatesScreen({ app, state, render, api, escapeHtml, sho
   const archivedCount = state.templates.filter((item) => item.archived).length;
   const visibleTemplates = state.templates.filter((item) => item.archived === showingArchived);
   const eventsFor = (template) => (state.events || []).filter((event) => event.template_id === template.id);
-  const previewSrc = (template) => api.previewUrl(template.id, "YOUR EVENT", "2026-08-01", "CELEBRATION", ".");
+  // The save time makes the browser fetch a new picture after an edit.
+  const previewSrc = (template) => `${api.previewUrl(template.id, "YOUR EVENT", "2026-08-01", "CELEBRATION", ".")}&v=${encodeURIComponent(template.created_at || "")}`;
   const originLabel = (template) => template.custom
     ? (template.created_at ? `Saved ${SAVED_AT.format(new Date(template.created_at))}` : "Custom")
     : "Built in";
@@ -65,7 +66,11 @@ export function renderTemplatesScreen({ app, state, render, api, escapeHtml, sho
     }
   };
   app.querySelectorAll(".template-manager-card").forEach((card) => {
-    card.onclick = () => showDetail(state.templates.find((item) => item.id === card.dataset.template));
+    card.onclick = async () => {
+      await refresh().catch(() => {}); // A phone may have saved it since the list was drawn.
+      if (state.view !== "templates" || document.querySelector(".confirm-overlay")) return;
+      showDetail(state.templates.find((item) => item.id === card.dataset.template));
+    };
   });
 
   async function refresh() {
@@ -102,12 +107,17 @@ export function renderTemplatesScreen({ app, state, render, api, escapeHtml, sho
         <div class="template-detail-actions">
           ${template.custom && !used ? `<button class="btn btn-danger" type="button" data-action="delete">Delete</button>` : ""}
           ${template.custom ? `<button class="btn btn-secondary" type="button" data-action="${template.archived ? "restore" : "archive"}">${template.archived ? "Restore" : "Archive"}</button>` : ""}
+          ${template.custom ? `<button class="btn btn-secondary" type="button" data-action="edit">Edit on phone</button>` : ""}
           <button class="btn" type="button" data-action="close">Done</button>
         </div>
       </div>
     </section>`;
     const errorEl = overlay.querySelector(".error-text");
-    const close = () => overlay.remove();
+    let closed = false;
+    const close = () => {
+      closed = true;
+      overlay.remove();
+    };
     const run = async (work) => {
       overlay.querySelectorAll("button").forEach((button) => { button.disabled = true; });
       try {
@@ -126,6 +136,11 @@ export function renderTemplatesScreen({ app, state, render, api, escapeHtml, sho
       if (event.target === overlay) close();
     };
     overlay.querySelector('[data-action="close"]').onclick = close;
+    const edit = overlay.querySelector('[data-action="edit"]');
+    if (edit) edit.onclick = () => run(async () => {
+      const pairing = await api.pairTemplateStudio();
+      if (!closed) showPairing(`${pairing.url}&template=${template.id}`);
+    });
     const archive = overlay.querySelector('[data-action="archive"]');
     if (archive) archive.onclick = () => run(() => api.archiveTemplate(template.id));
     const restore = overlay.querySelector('[data-action="restore"]');

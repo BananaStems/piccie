@@ -40,13 +40,165 @@ test("icons are drawn SVG, not text glyphs", () => {
   assert.doesNotMatch(html, /[↶↷＋○◐▱×]/);
 });
 
-test("Saved reflects the name and design the booth actually received", () => {
-  // Captured before the upload, so edits made while it runs stay unsaved.
-  assert.match(js, /const sent = saveKey\(\);[\s\S]*?await fetch\("\/api\/studio\/templates"/);
-  assert.match(js, /savedKey = sent;/);
-  assert.match(js, /function saveKey\(\) \{ return `\$\{templateName\.trim\(\)\}/);
-  // Kept with the draft, so a reload compares against what was really saved.
-  assert.match(js, /saved: savedKey/);
+// The saving half of the page, with a booth that answers from `reply`.
+function studio({ templateId = "", name = "Party", stored = new Map() } = {}) {
+  const names = ["snapshot", "saveKey", "usedAssets", "draftKey", "clearDraft", "saveDraft", "readDraft", "openDesign", "setTemplate", "save", "start", "startNewTemplate"];
+  const source = names.map((item) => js.match(new RegExp(`^(?:async )?function ${item}\\([\\s\\S]*?^\\}|^function ${item}\\(.*\\}$`, "m"))[0]).join("\n");
+  const page = {
+    calls: [], messages: [], stored, reply: () => ({}), blocker: { hidden: true },
+    localStorage: { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value), removeItem: (key) => stored.delete(key) },
+  };
+  return new Function("page", `
+    const DRAFT_KEY = "draft", token = "t", OFFLINE = "offline", DELETED = "deleted from the booth", phoneLayout = { matches: true }, { localStorage } = page;
+    const document = { activeElement: null, getElementById: () => page.blocker };
+    const resetHistory = () => {}, render = () => {}, setView = () => {}, fitStrip = () => {};
+    const defaultLayers = () => [{ id: "blank", type: "shape" }];
+    const showBlocker = (title) => { page.blocker.hidden = false; page.messages.push(title); };
+    const sessionStorage = { setItem() {} }, renderChrome = () => {}, renderSheet = () => {}, setSheet = () => {};
+    const linkExpired = () => page.messages.push("expired"), showStatus = (message) => page.messages.push(message);
+    const state = { background: "#ffffff", assets: [], layers: [{ id: "a", type: "shape" }] };
+    let templateName = ${JSON.stringify(name)}, templateId = ${JSON.stringify(templateId)}, savedAt = "v1", savedKey, saving = false, draftWarned, nameInvalid;
+    let sheetMode = null, selectedId = null, confirmingReset = false, deletedOnBooth = false, unanswered = false;
+    const fetch = async (url, { method, body }) => {
+      if (!method) return url.endsWith("/bootstrap") ? Response.json({ fonts: [] }) : page.open();
+      page.calls.push([method, url, JSON.parse(body).name]);
+      return page.reply(JSON.parse(body));
+    };
+    ${source}
+    savedKey = templateId ? saveKey() : null;
+    return Object.assign(page, { state, save, start, startNewTemplate, saveDraft, readDraft, rename: (next) => { templateName = next; },
+      now: () => ({ templateName, templateId, savedAt, unsaved: savedKey !== saveKey() }) });`)(page);
+}
+const stores = (id, created_at) => ({ name }) => Response.json({ id, name, created_at });
+
+test("the first save adds a template, the next one updates it", async () => {
+  const page = studio();
+  page.reply = stores("party-1", "v2");
+  await page.save();
+  assert.deepEqual(page.now(), { templateName: "Party", templateId: "party-1", savedAt: "v2", unsaved: false });
+  page.state.background = "#000000";
+  await page.save();
+  assert.deepEqual(page.calls, [["POST", "/api/studio/templates", "Party"], ["PUT", "/api/studio/templates/party-1", "Party"]]);
+  assert.equal(page.stored.size, 0); // Nothing left on the phone that the booth doesn't have.
+});
+
+test("a copy gets its own name and leaves the original alone", async () => {
+  const page = studio({ templateId: "party-1" });
+  page.reply = () => Response.json({ detail: "Card full" }, { status: 400 });
+  await page.save(true);
+  assert.equal(page.now().templateName, "Party"); // A failed copy must not rename the original.
+  page.reply = stores("party-copy-2", "v2");
+  await page.save(true);
+  assert.deepEqual(page.calls.at(-1), ["POST", "/api/studio/templates", "Party copy"]);
+  assert.deepEqual(page.now(), { templateName: "Party copy", templateId: "party-copy-2", savedAt: "v2", unsaved: false });
+  page.rename("Beach");
+  await page.save(true);
+  assert.equal(page.calls.at(-1)[2], "Beach");
+});
+
+test("edits made while a save is sent stay unsaved and are kept on the phone", async () => {
+  const page = studio({ templateId: "party-1" });
+  page.reply = (body) => { page.state.background = "#123456"; return stores("party-1", "v2")(body); };
+  await page.save();
+  assert.equal(page.now().unsaved, true);
+  const draft = page.readDraft();
+  assert.equal(draft.design.background, "#123456");
+  assert.equal(draft.savedAt, "v2"); // Matches the booth, so opening it again brings them back.
+  assert.deepEqual([...page.stored.keys()], ["draft:party-1"]);
+});
+
+test("a template deleted meanwhile can be saved again as a new one", async () => {
+  const page = studio({ templateId: "party-1" });
+  page.reply = () => Response.json({ detail: "Template not found" }, { status: 404 });
+  await page.save();
+  assert.match(page.messages.at(-1), /deleted from the booth/);
+  assert.equal(page.now().unsaved, true);
+  assert.deepEqual([...page.stored.keys()], ["draft:party-1"]); // Not over a new design of its own.
+  // The page reloads before the second try.
+  const again = studio({ templateId: "party-1", stored: page.stored });
+  again.open = () => Response.json({}, { status: 404 });
+  await again.start();
+  assert.equal(again.blocker.hidden, true);
+  again.reply = stores("party-2", "v3");
+  await again.save();
+  assert.deepEqual(again.calls, [["POST", "/api/studio/templates", "Party"]]);
+  assert.equal(page.stored.size, 0);
+});
+
+const onBooth = (background, created_at) => () => Response.json({ name: "Party", background, layers: [{ id: "a", type: "shape" }], assets: [], created_at });
+
+test("a template opens as the booth has it, and only its own unsaved changes come back", async () => {
+  const page = studio({ templateId: "party-1" });
+  page.open = onBooth("#111111", "v1");
+  await page.start();
+  assert.deepEqual([page.state.background, page.now().unsaved, page.blocker.hidden], ["#111111", false, true]);
+  page.state.background = "#222222";
+  page.saveDraft();
+  await page.start();
+  assert.deepEqual([page.state.background, page.now().unsaved], ["#222222", true]);
+  page.open = onBooth("#333333", "v2"); // Another phone saved it since.
+  await page.start();
+  assert.deepEqual([page.state.background, page.now().unsaved], ["#333333", false]);
+  page.stored.clear();
+  page.open = () => Response.json({}, { status: 404 });
+  await page.start();
+  assert.equal(page.blocker.hidden, false);
+});
+
+test("changes made after a save whose answer was lost survive a reload", async () => {
+  const page = studio({ templateId: "party-1" });
+  page.state.background = "#111111";
+  page.reply = () => { throw new TypeError("network"); };
+  await page.save();
+  assert.equal(page.messages.at(-1), "offline");
+  page.state.background = "#222222";
+  page.saveDraft();
+  page.open = onBooth("#111111", "v2"); // It had arrived after all.
+  await page.start();
+  assert.equal(page.state.background, "#222222");
+  page.reply = () => new Response("{", { status: 200 }); // Cut off in the middle.
+  await page.save();
+  assert.deepEqual([page.messages.at(-1), page.now().templateId], ["offline", "party-1"]);
+});
+
+test("a new template lets go of the open one and never drops a design that isn't on screen", async () => {
+  const page = studio({ templateId: "party-1" });
+  page.startNewTemplate();
+  page.rename("Beach");
+  page.reply = stores("beach-2", "v3");
+  await page.save();
+  assert.deepEqual(page.calls, [["POST", "/api/studio/templates", "Beach"]]);
+
+  const stored = new Map([["draft", JSON.stringify({ version: 1, name: "Wedding", design: { background: "#123456", layers: [{ id: "w" }] } })]]);
+  const other = studio({ templateId: "party-1", stored });
+  other.startNewTemplate();
+  assert.deepEqual([other.now().templateName, other.state.background], ["Wedding", "#123456"]);
+  other.startNewTemplate(); // Now it is on screen, so this really starts over.
+  assert.deepEqual([other.now().templateName, stored.size], ["", 0]);
+});
+
+test("a design engine 1.2.0 had already saved doesn't come back as unsaved", () => {
+  const design = { background: "#ffffff", layers: [{ id: "a" }] };
+  const page = studio();
+  page.stored.set("draft", JSON.stringify({ version: 1, name: "Party", saved: `Party\n${JSON.stringify(design)}`, design: { ...design, assets: [] } }));
+  assert.equal(page.readDraft(), null);
+});
+
+test("a new design cannot start while a save is running", () => {
+  const messages = [];
+  const { startNewTemplate } = pick(["startNewTemplate"], { saving: true, showStatus: (message) => messages.push(message) });
+  startNewTemplate(); // Would throw on the first thing it touches after the check.
+  assert.equal(messages.length, 1);
+});
+
+test("an expired link keeps the changes for the next one", async () => {
+  const page = studio({ templateId: "party-1" });
+  page.state.background = "#123456";
+  page.saveDraft();
+  page.reply = () => Response.json({}, { status: 401 });
+  await page.save();
+  assert.deepEqual(page.messages, ["expired"]);
+  assert.equal(page.readDraft().savedAt, "v1");
 });
 
 test("only JPEG sources lose transparency", () => {

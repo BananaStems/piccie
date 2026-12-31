@@ -217,3 +217,20 @@ def test_capture_and_finalize_preserve_public_errors(capture_delivery):
         400,
         "Missing photo-1.jpg",
     )
+
+
+def test_a_template_cannot_be_swapped_while_a_strip_is_drawn(capture_delivery, monkeypatch):
+    delivery, storage, _camera, _uploads = capture_delivery
+    session = delivery.start(create_event(storage).id)
+    for index in (1, 2, 3):
+        delivery.capture(session.id, index)
+    compose, held = capture_delivery_module.compose_strip, []
+
+    def spy(*args, **kwargs):
+        held.append(delivery.templates.lock.locked())
+        return compose(*args, **kwargs)
+
+    monkeypatch.setattr(capture_delivery_module, "compose_strip", spy)
+    delivery.finalize(session.id)
+    assert held == [True]
+    assert not delivery.templates.lock.locked()

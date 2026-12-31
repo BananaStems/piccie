@@ -64,8 +64,8 @@ from engine.provisioning import _r2_probe, provision_booth
 from engine.r2 import R2Uploader, link_outdated, signed_url_expiring
 from engine.storage import data_degraded, disk_free_mb, disk_low
 from engine.ssh_access import read_authorized_key, set_authorized_key
-from engine.template_packages import GOOGLE_FONTS, install_template
-from engine.templates import TemplateRegistry
+from engine.template_packages import GOOGLE_FONTS, install_template, read_design
+from engine.templates import Template, TemplateRegistry
 from engine.version import APP_VERSION, BUILD_ID
 from engine.wifi import connect_network, current_ssid, list_networks
 
@@ -81,6 +81,8 @@ DOMAIN_PATTERN = re.compile(r"(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.
 # so a kiosk retry cannot mint a second link, and a publish that finishes later
 # cannot revive a gallery the organiser just cleared, deleted or disabled.
 _publish_lock = threading.Lock()
+# One phone save at a time, so a slow font download can't land over a newer save.
+_template_save_lock = threading.Lock()
 # What the one running gallery publish has done so far, for the kiosk's progress bar.
 _publish_progress: dict = {}
 
@@ -955,16 +957,44 @@ def studio_bootstrap(request: Request) -> dict:
     return {"fonts": GOOGLE_FONTS}
 
 
-@router.post("/studio/templates", response_model=TemplateResponse)
-def studio_install_template(request: Request, body: dict) -> TemplateResponse:
+def _studio_template(request: Request, template_id: str) -> Template:
     _require_studio(request)
+    try:
+        template = request.app.state.templates.load(template_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(404, "Template not found") from exc
+    if not template.custom:
+        raise HTTPException(404, "Built-in templates cannot be edited")
+    return template
+
+
+def _save_studio_template(request: Request, body: dict, replace: Template | None = None) -> TemplateResponse:
     registry: TemplateRegistry = request.app.state.templates
     try:
-        template_id = install_template(registry, body)
-        template = registry.load(template_id)
+        with _template_save_lock:
+            template = registry.load(install_template(registry, body, replace))
+    except FileNotFoundError as exc:
+        raise HTTPException(404, "Template not found") from exc
     except (OSError, ValueError) as exc:
         raise HTTPException(400, str(exc) or "Could not install template") from exc
     return _template_response(template)
+
+
+@router.post("/studio/templates", response_model=TemplateResponse)
+def studio_install_template(request: Request, body: dict) -> TemplateResponse:
+    _require_studio(request)
+    return _save_studio_template(request, body)
+
+
+@router.get("/studio/templates/{template_id}")
+def studio_open_template(request: Request, template_id: str) -> dict:
+    template = _studio_template(request, template_id)
+    return {**read_design(template), "created_at": _template_response(template).created_at}
+
+
+@router.put("/studio/templates/{template_id}", response_model=TemplateResponse)
+def studio_update_template(request: Request, template_id: str, body: dict) -> TemplateResponse:
+    return _save_studio_template(request, body, _studio_template(request, template_id))
 
 
 @router.get("/templates/{template_id}/preview")

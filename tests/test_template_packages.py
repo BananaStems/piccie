@@ -9,7 +9,8 @@ import pytest
 from PIL import Image
 
 from engine.composer import render_strip_image, render_strip_preview_jpeg
-from engine.template_packages import install_template
+from engine import template_packages
+from engine.template_packages import install_template, read_design
 from engine.templates import TEMPLATES_DIR, TemplateRegistry
 
 
@@ -207,3 +208,125 @@ def test_font_download_cut_short_is_refused(tmp_path, monkeypatch):
             install_template(registry, body)
         server.shutdown()
     assert list(registry.custom_templates_dir.iterdir()) == []
+
+
+def test_a_saved_template_opens_again_and_saves_over_itself(tmp_path, monkeypatch):
+    font = (TEMPLATES_DIR / "love/assets/GreatVibes-Regular.ttf").read_bytes()
+
+    def download(font_id, destination):
+        (destination / "fonts").mkdir(exist_ok=True)
+        (destination / f"fonts/{font_id}.ttf").write_bytes(font)
+        return f"fonts/{font_id}.ttf"
+
+    monkeypatch.setattr(template_packages, "_download_font", download)
+    registry = TemplateRegistry(custom_templates_dir=tmp_path / "custom")
+    body = payload()
+    body["layers"][0].update(font="great-vibes", uppercase=True, align="left")
+    body["layers"].insert(0, {"id": "logo", "type": "image", "asset": "logo", "x": -20.456, "y": 1400, "w": 200, "h": 200})
+    body["assets"] = [{"id": "logo", "data": png("#ff0000")}]
+    template_id = install_template(registry, body)
+    registry.archive(template_id)
+    draw = lambda: render_strip_image(registry.load(template_id), "SAM", "", "2026-08-01").tobytes()  # noqa: E731
+    before = draw()
+
+    # Editing needs no internet for a font the template already has.
+    monkeypatch.setattr(template_packages, "_download_font", lambda *_args: pytest.fail("downloaded again"))
+    design = read_design(registry.load(template_id))
+    assert design["assets"] == body["assets"]
+    assert install_template(registry, design, registry.load(template_id)) == template_id
+    assert draw() == before
+
+    design.update(name="Winter footer", background="#2f4a6b", layers=design["layers"][1:], assets=[])
+    install_template(registry, design, registry.load(template_id))
+    saved = registry.load(template_id)
+    assert (saved.name, saved.archived) == ("Winter footer", True)
+    assert not (saved.path / "assets").exists()
+    assert draw() != before
+    assert [path.name for path in registry.custom_templates_dir.iterdir()] == [template_id]
+
+
+def test_an_item_at_the_edge_saves_again(tmp_path):
+    registry = TemplateRegistry(custom_templates_dir=tmp_path / "custom")
+    body = payload()
+    # What the phone sends for a resized box snapped to the right edge: x + w is 600 until both are rounded.
+    body["layers"][0].update(x=505.1613, w=94.8387)
+    template_id = install_template(registry, body)
+    install_template(registry, read_design(registry.load(template_id)), registry.load(template_id))
+    body["layers"][0]["x"] = 505.3
+    with pytest.raises(ValueError, match="position"):
+        install_template(registry, body)
+
+
+def test_a_big_image_from_engine_1_0_opens_small_enough_to_save(tmp_path):
+    registry = TemplateRegistry(custom_templates_dir=tmp_path / "custom")
+    body = payload()
+    body["layers"].append({"id": "logo", "type": "image", "asset": "logo", "x": 0, "y": 1400, "w": 200, "h": 90, "name": "Party banner"})
+    body["assets"] = [{"id": "logo", "data": png("#ff0000")}]
+    template_id = install_template(registry, body)
+    Image.new("RGBA", (2000, 900), "#00ff0080").save(registry.load(template_id).path / "assets/logo.png")
+    design = read_design(registry.load(template_id))
+    assert design["layers"][-1]["name"] == "Party banner"
+    install_template(registry, design, registry.load(template_id))
+    with Image.open(registry.load(template_id).path / "assets/logo.png") as logo:
+        assert (logo.size, logo.mode) == ((1200, 540), "RGBA")
+
+
+def test_half_an_emoji_in_a_name_cannot_break_the_list(tmp_path):
+    registry = TemplateRegistry(custom_templates_dir=tmp_path / "custom")
+    template_id = install_template(registry, {**payload(), "name": "Party \ud83c copy"})
+    assert registry.load(template_id).name.encode() == b"Party  copy"
+
+
+def test_a_save_waits_until_a_strip_is_drawn(tmp_path):
+    registry = TemplateRegistry(custom_templates_dir=tmp_path / "custom")
+    folder = registry.custom_templates_dir / ".install-x"
+    folder.mkdir()
+    save = threading.Thread(target=registry.install, args=(folder, "party-1"))
+    with registry.lock:
+        save.start()
+        save.join(0.2)
+        assert save.is_alive()
+    save.join(5)
+    assert (registry.custom_templates_dir / "party-1").is_dir()
+
+
+def test_a_failed_edit_keeps_the_old_template(tmp_path, monkeypatch):
+    registry = TemplateRegistry(custom_templates_dir=tmp_path / "custom")
+    template_id = install_template(registry, payload())
+    with pytest.raises(ValueError):
+        install_template(registry, payload(y=0), registry.load(template_id))
+    rename = type(tmp_path).rename
+
+    def full(self, target):
+        if self.name.startswith(".install-"):
+            raise OSError("No space left on device")
+        return rename(self, target)
+
+    monkeypatch.setattr(type(tmp_path), "rename", full)
+    with pytest.raises(OSError):
+        install_template(registry, {**payload(), "name": "New"}, registry.load(template_id))
+    assert registry.load(template_id).name == "Summer footer"
+    assert [path.name for path in registry.custom_templates_dir.iterdir()] == [template_id]
+
+
+def test_a_power_cut_during_an_edit_never_loses_the_template(tmp_path):
+    custom = tmp_path / "custom"
+    template_id = install_template(TemplateRegistry(custom_templates_dir=custom), payload())
+    (custom / template_id).rename(custom / f".old-{template_id}")  # between the two renames
+    registry = TemplateRegistry(custom_templates_dir=custom)
+    assert registry.load(template_id).name == "Summer footer"
+
+    leftover = custom / f".old-{template_id}"  # after them, before the clean-up
+    leftover.mkdir()
+    TemplateRegistry(custom_templates_dir=custom)
+    assert [path.name for path in custom.iterdir()] == [template_id]
+
+
+@pytest.mark.parametrize("template_id", ["..", ".old-x", ".install-x"])
+def test_hidden_folders_are_not_templates(tmp_path, template_id):
+    registry = TemplateRegistry(custom_templates_dir=tmp_path / "custom")
+    folder = registry.custom_templates_dir / template_id
+    folder.mkdir(exist_ok=True)
+    (folder / "template.json").write_text('{"name": "Hidden"}')
+    with pytest.raises(FileNotFoundError):
+        registry.load(template_id)

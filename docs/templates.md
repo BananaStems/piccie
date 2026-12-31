@@ -29,6 +29,20 @@ Some text boxes fill in from each event's details: the **Heading**, the
 **Subheading** and the **date**. Design a template once and reuse it for every
 event; each strip prints that event's names and date.
 
+## Change a template
+
+1. On the booth's **Templates** screen, tap one of your own templates, then
+   **Edit on phone**.
+2. Scan the QR code. The design opens on your phone as you saved it, on any
+   phone.
+3. Make your changes and select **Save**.
+
+Every event that uses the template gets the new design from the next strip on.
+Strips that were already taken don't change. To keep the old design too, open
+**Template** and select **Save as a copy** instead.
+
+The built-in templates can't be changed.
+
 ## Use a template
 
 Pick it in the event's **Template** field when you create or edit an event. See
@@ -36,8 +50,7 @@ Pick it in the event's **Template** field when you create or edit an event. See
 
 ## Archive or delete
 
-On the booth's **Templates** screen, tap one of your own templates. The
-built-in ones can't be changed.
+On the booth's **Templates** screen, tap one of your own templates.
 
 - **Archive** hides it from the list but keeps it. Find it again under
   **Archived** and select **Restore**.

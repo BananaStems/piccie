@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import shutil
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
+from engine.atomicio import fsync_dir
 from engine.config import DATA_DIR, ROOT_DIR
 
 TEMPLATES_DIR = ROOT_DIR / "templates"
@@ -33,6 +36,10 @@ class TemplateRegistry:
         self.templates_dir = templates_dir
         self.custom_templates_dir = custom_templates_dir or CUSTOM_TEMPLATES_DIR
         self.custom_templates_dir.mkdir(parents=True, exist_ok=True)
+        # Held while a strip is drawn, so a save from a phone can't swap its images away.
+        self.lock = threading.Lock()
+        with contextlib.suppress(OSError):  # A read-only card must not stop the booth.
+            self._finish_interrupted_saves()
 
     def list_templates(self, *, include_archived: bool = True) -> list[Template]:
         templates: list[Template] = []
@@ -51,6 +58,35 @@ class TemplateRegistry:
             key=lambda item: (item.archived, not item.default, item.sort_order, item.name.lower()),
         )
 
+    def _finish_interrupted_saves(self) -> None:
+        for previous in self.custom_templates_dir.glob(".old-*"):
+            target = self.custom_templates_dir / previous.name.removeprefix(".old-")
+            if target.exists():
+                shutil.rmtree(previous, ignore_errors=True)
+            else:  # The power went between the two renames in install().
+                previous.rename(target)
+
+    def install(self, folder: Path, template_id: str, *, replace: bool = False) -> None:
+        """Move a finished folder into place, as a new template or over an old one."""
+        target = self.custom_templates_dir / template_id
+        previous = self.custom_templates_dir / f".old-{template_id}"
+        with self.lock:
+            if replace and not target.exists():  # Deleted on the booth while the phone was saving.
+                raise FileNotFoundError(template_id)
+            if target.exists():
+                if (target / ".archived").exists():
+                    (folder / ".archived").touch()
+                shutil.rmtree(previous, ignore_errors=True)
+                target.rename(previous)
+            try:
+                folder.rename(target)
+            except OSError:
+                if previous.exists():
+                    previous.rename(target)
+                raise
+            fsync_dir(self.custom_templates_dir)
+            shutil.rmtree(previous, ignore_errors=True)
+
     def _load_strip_layout(self, template_dir: Path) -> dict:
         layout: dict = {}
         core = self.templates_dir / "_core" / "strip_layout.json"
@@ -64,6 +100,8 @@ class TemplateRegistry:
         return layout
 
     def load(self, template_id: str) -> Template:
+        if template_id.startswith("."):  # ".." or a half-finished save
+            raise FileNotFoundError(template_id)
         builtin = self.templates_dir / template_id
         custom = self.custom_templates_dir / template_id
         if builtin.is_dir():

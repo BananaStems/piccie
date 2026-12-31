@@ -89,16 +89,16 @@ class CaptureDelivery:
                 for photo in photos:
                     if not photo.exists():
                         raise CaptureDeliveryError(400, f"Missing {photo.name}")
-                template = self.templates.load(event.template_id)
-                compose_strip(
-                    template,
-                    photos,
-                    event.strip_line1(),
-                    event.line2,
-                    event.date,
-                    strip_path,
-                    date_separator=event.date_separator,
-                )
+                with self.templates.lock:
+                    compose_strip(
+                        self.templates.load(event.template_id),
+                        photos,
+                        event.strip_line1(),
+                        event.line2,
+                        event.date,
+                        strip_path,
+                        date_separator=event.date_separator,
+                    )
                 if not jpeg_is_intact(strip_path):
                     raise RuntimeError("Composed strip is missing or corrupt")
 
