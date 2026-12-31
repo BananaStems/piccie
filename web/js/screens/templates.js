@@ -1,6 +1,6 @@
 import { isoToDisplay } from "./editor.js";
 
-const SAVED_AT = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+const SAVED_AT = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
 
 export function renderTemplatesScreen({ app, state, render, api, escapeHtml, showConfirm }) {
   const showingArchived = state.templateView === "archived";
@@ -17,11 +17,13 @@ export function renderTemplatesScreen({ app, state, render, api, escapeHtml, sho
     : "Not used yet";
 
   app.innerHTML = `
-    <div class="screen admin-page templates-screen has-bottom-bar">
-      <div class="admin-topbar">
-        <h2 class="admin-section-title">${showingArchived ? "Archived templates" : "Templates"}</h2>
-        <span class="topbar-status">${visibleTemplates.length} ${showingArchived ? "archived" : "available"}</span>
-      </div>
+    <div class="screen templates-screen">
+      <header class="screen-head">
+        <h1>${showingArchived ? "Archived templates" : "Templates"}</h1>
+        <button class="btn btn-secondary push" type="button" id="templates-toggle">${showingArchived ? "Active templates" : `Archived (${archivedCount})`}</button>
+        ${showingArchived ? "" : `<button class="btn" type="button" id="templates-create">Create on phone</button>`}
+      </header>
+      <p class="error-text template-manager-error" id="template-manager-error" role="alert"></p>
       <div class="template-manager-grid drag-scroll">
         ${visibleTemplates.length ? visibleTemplates.map((template) => {
           const events = eventsFor(template);
@@ -30,24 +32,13 @@ export function renderTemplatesScreen({ app, state, render, api, escapeHtml, sho
             <span class="template-manager-copy">
               <strong>${escapeHtml(template.name)}</strong>
               <span>${escapeHtml(originLabel(template))}</span>
-              <span class="template-usage${events.length ? " is-used" : ""}">${escapeHtml(usageLabel(events))}</span>
+              <span class="template-usage">${escapeHtml(usageLabel(events))}</span>
             </span>
           </button>`;
-        }).join("") : `<p class="template-manager-empty">${showingArchived ? "No archived templates." : "No templates."}</p>`}
+        }).join("") : `<p class="quiet">${showingArchived ? "No archived templates." : "No templates."}</p>`}
       </div>
-      <p class="error-text template-manager-error" id="template-manager-error" role="alert"></p>
-      <nav class="bottom-bar" aria-label="Template actions">
-        <button class="btn btn-secondary" type="button" id="templates-back">Back</button>
-        <button class="btn btn-secondary" type="button" id="templates-toggle">${showingArchived ? "Active templates" : `Archived (${archivedCount})`}</button>
-        ${showingArchived ? "" : `<button class="btn" type="button" id="templates-create">Create on phone</button>`}
-      </nav>
     </div>`;
 
-  document.getElementById("templates-back").onclick = () => {
-    state.templateView = "active";
-    state.view = "admin";
-    render();
-  };
   document.getElementById("templates-toggle").onclick = () => {
     state.templateView = showingArchived ? "active" : "archived";
     render();
@@ -67,7 +58,7 @@ export function renderTemplatesScreen({ app, state, render, api, escapeHtml, sho
   };
   app.querySelectorAll(".template-manager-card").forEach((card) => {
     card.onclick = async () => {
-      await refresh().catch(() => {}); // A phone may have saved it since the list was drawn.
+      state.templates = await api.listTemplates().catch(() => state.templates); // A phone may have saved it since the list was drawn.
       if (state.view !== "templates" || document.querySelector(".confirm-overlay")) return;
       showDetail(state.templates.find((item) => item.id === card.dataset.template));
     };
@@ -82,7 +73,6 @@ export function renderTemplatesScreen({ app, state, render, api, escapeHtml, sho
     if (!template) return;
     const events = eventsFor(template);
     const used = events.length > 0;
-    const eyebrow = !template.custom ? "Built-in template" : template.archived ? "Archived template" : "Custom template";
     const note = !template.custom
       ? "Built-in templates are always available."
       : used
@@ -92,20 +82,19 @@ export function renderTemplatesScreen({ app, state, render, api, escapeHtml, sho
         : "";
     const overlay = document.createElement("div");
     overlay.className = "confirm-overlay";
-    overlay.innerHTML = `<section class="template-detail-panel" role="dialog" aria-modal="true" aria-labelledby="template-detail-title">
+    overlay.innerHTML = `<section class="wide-panel template-detail-panel" role="dialog" aria-modal="true" aria-labelledby="template-detail-title">
       <img class="template-detail-strip" src="${previewSrc(template)}" alt="${escapeHtml(template.name)} strip preview" draggable="false" />
       <div class="template-detail-copy">
-        <p class="setup-eyebrow">${eyebrow}</p>
         <h2 id="template-detail-title">${escapeHtml(template.name)}</h2>
-        ${template.custom ? `<p class="template-detail-meta">${escapeHtml(originLabel(template))}</p>` : ""}
+        <p>${template.archived ? "Archived. " : ""}${escapeHtml(originLabel(template))}</p>
         <h3>Used in</h3>
         ${events.length
-          ? `<ul class="template-detail-events">${events.map((event) => `<li><span>${escapeHtml(event.name)}</span><span>${escapeHtml(isoToDisplay(event.date))}</span></li>`).join("")}</ul>`
-          : `<p class="template-detail-meta">No events yet.</p>`}
-        ${note ? `<p class="template-detail-meta">${note}</p>` : ""}
+          ? `<ul class="template-detail-events drag-scroll">${events.map((event) => `<li><span>${escapeHtml(event.name)}</span><span>${escapeHtml(isoToDisplay(event.date))}</span></li>`).join("")}</ul>`
+          : `<p>No events yet.</p>`}
+        ${note ? `<p>${note}</p>` : ""}
         <p class="error-text" role="alert"></p>
         <div class="template-detail-actions">
-          ${template.custom && !used ? `<button class="btn btn-danger" type="button" data-action="delete">Delete</button>` : ""}
+          ${template.custom && !used ? `<button class="btn btn-quiet is-danger" type="button" data-action="delete">Delete</button>` : ""}
           ${template.custom ? `<button class="btn btn-secondary" type="button" data-action="${template.archived ? "restore" : "archive"}">${template.archived ? "Restore" : "Archive"}</button>` : ""}
           ${template.custom ? `<button class="btn btn-secondary" type="button" data-action="edit">Edit on phone</button>` : ""}
           <button class="btn" type="button" data-action="close">Done</button>
@@ -161,11 +150,11 @@ export function renderTemplatesScreen({ app, state, render, api, escapeHtml, sho
 
   function showPairing(url) {
     const overlay = document.createElement("div");
-    overlay.className = "confirm-overlay template-pair-overlay";
-    overlay.innerHTML = `<section class="template-pair-panel" role="dialog" aria-modal="true" aria-labelledby="template-pair-title">
-      <div><p class="setup-eyebrow">Template Studio</p><h2 id="template-pair-title">Continue on your phone</h2><p>Keep your phone on the same Wi-Fi as the booth. Creating a new code will replace this one.</p><code>${escapeHtml(url)}</code></div>
+    overlay.className = "confirm-overlay";
+    overlay.innerHTML = `<section class="wide-panel template-pair-panel" role="dialog" aria-modal="true" aria-labelledby="template-pair-title">
+      <div class="template-pair-copy"><h2 id="template-pair-title">Continue on your phone</h2><p>Keep your phone on the same Wi-Fi as the booth. Creating a new code will replace this one.</p><code>${escapeHtml(url)}</code></div>
       <img src="/api/qr?data=${encodeURIComponent(url)}" alt="QR code to open Template Studio" />
-      <button class="btn btn-secondary" type="button">Done</button>
+      <button class="btn" type="button">Done</button>
     </section>`;
     overlay.querySelector("button").onclick = async () => {
       overlay.remove();

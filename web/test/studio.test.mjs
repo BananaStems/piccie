@@ -139,6 +139,7 @@ test("a template opens as the booth has it, and only its own unsaved changes com
   page.open = onBooth("#333333", "v2"); // Another phone saved it since.
   await page.start();
   assert.deepEqual([page.state.background, page.now().unsaved], ["#333333", false]);
+  assert.match(page.messages.at(-1), /left out/);
   page.stored.clear();
   page.open = () => Response.json({}, { status: 404 });
   await page.start();

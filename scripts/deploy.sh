@@ -30,8 +30,8 @@ Could not open key-based SSH access to ${HOST}.
 Piccie disables password login, so SSH must use the key whose public half is
 on the booth. Check two things:
 
-1. The booth has your public key. On the booth, open Settings > Operator access
-   > Open on phone or computer, and paste your .pub key under Remote access.
+1. The booth has your public key. On the booth, open Settings > Access
+   > Open on phone or computer, and paste your .pub key under SSH public key.
 2. SSH offers the matching private key. If it is not your default key, add this
    to ~/.ssh/config (with your key's path):
 

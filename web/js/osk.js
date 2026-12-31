@@ -11,6 +11,13 @@ let textMode = "letters";
 let layout = "text";
 let suppressBlur = false;
 
+const icon = (path) => `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
+const KEY_ICONS = {
+  backspace: icon('<path d="m9.5 5.5-6 6.5 6 6.5H19a2 2 0 0 0 2-2v-9a2 2 0 0 0-2-2Z"/><path d="m12 9.5 5 5m0-5-5 5"/>'),
+  shift: icon('<path d="M12 4 4.5 12H9v7h6v-7h4.5Z"/>'),
+};
+const KEY_NAMES = { backspace: "Delete", shift: "Shift" };
+
 const ACTION_KEYS = new Set(["shift", "backspace", "space", "done", "#+=", "abc"]);
 
 const TEXT_ROWS = [
@@ -91,7 +98,7 @@ function renderKeys() {
     .map(
       (row) => `
     <div class="osk-row">
-      ${row.map((key) => `<button type="button" class="osk-key ${keyClass(key)}" data-key="${encodeKey(key)}">${keyLabel(key)}</button>`).join("")}
+      ${row.map((key) => `<button type="button" class="osk-key ${keyClass(key)}" data-key="${encodeKey(key)}"${KEY_NAMES[key] ? ` aria-label="${KEY_NAMES[key]}"` : ""}>${keyLabel(key)}</button>`).join("")}
     </div>`,
     )
     .join("");
@@ -107,9 +114,8 @@ function keyClass(key) {
 }
 
 function keyLabel(key) {
-  if (key === "backspace") return "⌫";
+  if (KEY_ICONS[key]) return KEY_ICONS[key];
   if (key === "space") return "Space";
-  if (key === "shift") return "⇧";
   if (key === "#+=") return "#+=";
   if (key === "abc") return "ABC";
   if (key === "done") return "Done";
@@ -196,10 +202,6 @@ function tapKeepsKeyboard(target) {
   if (panelEl.contains(target)) return true;
   if (target === activeInput) return true;
   if (target.closest(".password-toggle")) return true;
-  // These controls move when the keyboard closes. Keep the keyboard open until
-  // their click handler runs; otherwise pointer-down moves the button before
-  // pointer-up and Chromium drops the click entirely.
-  if (target.closest(".onboarding-wifi-form .form-actions, .wifi-connect .form-actions")) return true;
   if (isEditableInput(target)) return true;
   return false;
 }
@@ -210,14 +212,10 @@ function clearInputOskState(input) {
   input.classList.remove("osk-target");
 }
 
-export function scrollBlockForInput(input) {
-  return input?.classList.contains("wifi-password-anchor") ? "end" : "center";
-}
-
 function scrollInputAboveKeyboard(input, behavior = "auto") {
   input.scrollIntoView({
     behavior,
-    block: scrollBlockForInput(input),
+    block: "center",
     inline: "nearest",
   });
 }
@@ -235,7 +233,6 @@ function openFor(input) {
   panelEl.hidden = false;
   renderKeys();
   // Reading offsetHeight applies the temporary scroll space before positioning.
-  // Wi-Fi fields align to the visible bottom edge; other fields remain centred.
   void input.offsetHeight;
   scrollInputAboveKeyboard(input);
   requestAnimationFrame(() => {
@@ -248,9 +245,6 @@ function openFor(input) {
 export function closeOnScreenKeyboard() {
   if (!isKeyboardOpen() && !activeInput) return;
 
-  const wifiScrollContainer = activeInput?.classList.contains("wifi-keyboard-anchor")
-    ? activeInput.closest(".wifi-screen, .onboarding-panel")
-    : null;
   if (activeInput) {
     clearInputOskState(activeInput);
     activeInput.blur();
@@ -259,7 +253,6 @@ export function closeOnScreenKeyboard() {
   shifted = false;
   textMode = "letters";
   boothFrame?.classList.remove("osk-open");
-  if (wifiScrollContainer) wifiScrollContainer.scrollTop = 0;
   if (panelEl) panelEl.hidden = true;
 }
 

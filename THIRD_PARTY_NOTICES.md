@@ -1,8 +1,9 @@
 # Third-party notices
 
-## Outfit
+## Schibsted Grotesk
 
-The kiosk UI bundles the Outfit font. Copyright 2021 The Outfit Project Authors.
+The booth and phone pages bundle the Schibsted Grotesk font. Copyright 2023 The
+Schibsted-Grotesk Project Authors.
 It is licensed under the SIL Open Font License 1.1; the full license is in
 `web/fonts/OFL.txt`.
 

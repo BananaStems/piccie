@@ -247,10 +247,6 @@ def _placeholder_photo(
     return Image.new("RGB", (width, height), tones[index % len(tones)])
 
 
-def strip_dimensions(template: Template) -> tuple[int, int]:
-    return template.strip_layout["strip_width"], template.strip_layout["strip_height"]
-
-
 def render_strip_image(
     template: Template,
     line1: str,
@@ -614,7 +610,7 @@ def render_filtered_photo_preview_jpeg(
 GALLERY_THUMB_SIZE = 240
 
 
-def photo_thumbnail(path: Path) -> Path:
+def photo_thumbnail(path: Path, size: int = GALLERY_THUMB_SIZE) -> Path:
     """Return a small cached copy of a capture for the gallery list.
 
     A big event lists hundreds of captures; decoding each full photo to draw a
@@ -624,9 +620,9 @@ def photo_thumbnail(path: Path) -> Path:
     if not thumb.exists():
         with Image.open(path) as source:
             # JPEG draft mode downsamples while decoding, far cheaper than resizing after.
-            source.draft("RGB", (GALLERY_THUMB_SIZE, GALLERY_THUMB_SIZE))
+            source.draft("RGB", (size, size))
             small = source.convert("RGB")
-        small.thumbnail((GALLERY_THUMB_SIZE, GALLERY_THUMB_SIZE), _RESAMPLE)
+        small.thumbnail((size, size), _RESAMPLE)
         buf = io.BytesIO()
         small.save(buf, format="JPEG", quality=80)
         write_bytes_atomic(thumb, buf.getvalue())

@@ -1,48 +1,348 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-11-08T12:00:00Z",
+  "generatedAt": "2026-12-31T02:01:24Z",
   "title": "Design System: piccie",
   "extensions": {
     "colorMeta": {
-      "terracotta": { "role": "primary", "displayName": "Terracotta", "canonical": "#c45c4a", "tonalRamp": ["#321e1a", "#5b3129", "#874135", "#b7503e", "#c7786b", "#d3a49c", "#e3cdc9", "#f6f0ef"] },
-      "terracotta-deep": { "role": "primary", "displayName": "Deep Terracotta", "canonical": "#a8473a", "tonalRamp": ["#321e1b", "#5a302b", "#864037", "#b54e40", "#c5776d", "#d2a39d", "#e3cdca", "#f5f0ef"] },
-      "wordmark-red": { "role": "secondary", "displayName": "Wordmark Red", "canonical": "#8f201c", "tonalRamp": ["#361816", "#632421", "#952c28", "#cb2f2a", "#d6605c", "#dc9693", "#e7c6c5", "#f7eeee"] },
-      "paper": { "role": "neutral", "displayName": "Booth Paper", "canonical": "#f2ebe3", "tonalRamp": ["#2f271e", "#544330", "#7c6041", "#a67d4f", "#ba9b78", "#cbb9a4", "#e0d7cd", "#f5f2f0"] },
-      "paper-raised": { "role": "neutral", "displayName": "Raised Paper", "canonical": "#faf6f0", "tonalRamp": ["#32291a", "#5b472a", "#876636", "#b6863f", "#c6a26c", "#d3bd9d", "#e3d9c9", "#f5f3ef"] },
-      "ink": { "role": "neutral", "displayName": "Warm Ink", "canonical": "#2d2926", "tonalRamp": ["#282624", "#46423e", "#655d58", "#847970", "#a19891", "#bcb7b3", "#d8d6d4", "#f3f2f2"] },
-      "muted": { "role": "neutral", "displayName": "Warm Muted", "canonical": "#6b635b", "tonalRamp": ["#282624", "#46433e", "#655f58", "#847b71", "#a09a92", "#bcb8b3", "#d8d6d4", "#f3f2f2"] },
-      "print-white": { "role": "neutral", "displayName": "Print White", "canonical": "#ffffff", "tonalRamp": ["#262626", "#424242", "#5e5e5e", "#7a7a7a", "#999999", "#b8b8b8", "#d6d6d6", "#f2f2f2"] }
+      "lit": {
+        "role": "primary",
+        "displayName": "Lit White",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#262626",
+          "#424242",
+          "#5e5e5e",
+          "#7a7a7a",
+          "#999999",
+          "#b8b8b8",
+          "#d6d6d6",
+          "#f2f2f2"
+        ]
+      },
+      "on-lit": {
+        "role": "neutral",
+        "displayName": "Dark Lettering",
+        "canonical": "#222326",
+        "tonalRamp": [
+          "#252628",
+          "#3f4046",
+          "#595c64",
+          "#747781",
+          "#93969f",
+          "#b4b6bc",
+          "#d4d5d8",
+          "#f2f2f3"
+        ]
+      },
+      "wall": {
+        "role": "neutral",
+        "displayName": "Wall",
+        "canonical": "#222326",
+        "tonalRamp": [
+          "#252628",
+          "#3f4046",
+          "#595c64",
+          "#747781",
+          "#93969f",
+          "#b4b6bc",
+          "#d4d5d8",
+          "#f2f2f3"
+        ]
+      },
+      "panel": {
+        "role": "neutral",
+        "displayName": "Panel",
+        "canonical": "#2b2c30",
+        "tonalRamp": [
+          "#252528",
+          "#3f4046",
+          "#595b64",
+          "#747681",
+          "#93969f",
+          "#b4b5bc",
+          "#d4d5d8",
+          "#f2f2f3"
+        ]
+      },
+      "control": {
+        "role": "neutral",
+        "displayName": "Control",
+        "canonical": "#393b40",
+        "tonalRamp": [
+          "#252628",
+          "#3e4146",
+          "#595c64",
+          "#737781",
+          "#93969f",
+          "#b3b6bc",
+          "#d4d5d9",
+          "#f2f2f3"
+        ]
+      },
+      "pressed": {
+        "role": "neutral",
+        "displayName": "Pressed",
+        "canonical": "#484a50",
+        "tonalRamp": [
+          "#252627",
+          "#3f4146",
+          "#595c63",
+          "#747781",
+          "#94969e",
+          "#b4b6bb",
+          "#d4d5d8",
+          "#f2f2f3"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Line",
+        "canonical": "#3d3f44",
+        "tonalRamp": [
+          "#252627",
+          "#3f4146",
+          "#595c63",
+          "#747881",
+          "#93979f",
+          "#b4b6bb",
+          "#d4d5d8",
+          "#f2f2f3"
+        ]
+      },
+      "label": {
+        "role": "neutral",
+        "displayName": "Label",
+        "canonical": "#f5f5f2",
+        "tonalRamp": [
+          "#282825",
+          "#46463e",
+          "#646459",
+          "#828273",
+          "#9f9f93",
+          "#bcbcb3",
+          "#d9d9d4",
+          "#f3f3f2"
+        ]
+      },
+      "second": {
+        "role": "neutral",
+        "displayName": "Second",
+        "canonical": "#d0d2d2",
+        "tonalRamp": [
+          "#262727",
+          "#414444",
+          "#5c6060",
+          "#787d7d",
+          "#979b9b",
+          "#b6b9b9",
+          "#d5d7d7",
+          "#f2f2f2"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Muted",
+        "canonical": "#b1b3b5",
+        "tonalRamp": [
+          "#262627",
+          "#414244",
+          "#5c5e61",
+          "#777a7e",
+          "#96999c",
+          "#b6b8b9",
+          "#d5d6d7",
+          "#f2f2f2"
+        ]
+      },
+      "good": {
+        "role": "tertiary",
+        "displayName": "Good",
+        "canonical": "#76c793",
+        "tonalRamp": [
+          "#1d3024",
+          "#265e3a",
+          "#378653",
+          "#47ae6c",
+          "#6ec48d",
+          "#9ad6af",
+          "#c5e7d1",
+          "#eff5f1"
+        ]
+      },
+      "warn": {
+        "role": "tertiary",
+        "displayName": "Warning",
+        "canonical": "#efbd63",
+        "tonalRamp": [
+          "#392c14",
+          "#78520c",
+          "#ab7412",
+          "#de9717",
+          "#ecb146",
+          "#f2c87d",
+          "#f7e0b5",
+          "#f8f4ec"
+        ]
+      },
+      "bad": {
+        "role": "tertiary",
+        "displayName": "Bad",
+        "canonical": "#f4948a",
+        "tonalRamp": [
+          "#391713",
+          "#79160b",
+          "#ac1f10",
+          "#e02815",
+          "#ed5445",
+          "#f3887c",
+          "#f8bbb4",
+          "#f9edec"
+        ]
+      },
+      "bad-fill": {
+        "role": "tertiary",
+        "displayName": "Bad Fill",
+        "canonical": "#c4453a",
+        "tonalRamp": [
+          "#331c1a",
+          "#66241e",
+          "#92332b",
+          "#bd4338",
+          "#d06a62",
+          "#de9791",
+          "#ecc4c0",
+          "#f6efee"
+        ]
+      }
     },
     "typographyMeta": {
-      "display": { "displayName": "Display", "purpose": "Booth screen titles; setup h1 scales fluidly with clamp(2rem, 8vw, 3rem)." },
-      "headline": { "displayName": "Headline", "purpose": "Section headings and party-mode prompts." },
-      "title": { "displayName": "Title", "purpose": "Card, step and sheet headings." },
-      "body": { "displayName": "Body", "purpose": "Running text and inputs; subtitles cap at 36ch in Warm Muted." },
-      "label": { "displayName": "Label", "purpose": "Button labels; the most-used size in the booth CSS." },
-      "guest-body": { "displayName": "Guest body", "purpose": "Guest page status and save note. System UI stack because the inline-only CSP forbids font files." },
-      "guest-button": { "displayName": "Guest button", "purpose": "The single Save to Photos label on the guest page." }
+      "display": {
+        "displayName": "Display",
+        "purpose": "The chosen event name and first setup."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Screen titles."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Section titles."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Running text and fields."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Buttons."
+      },
+      "start": {
+        "displayName": "Start",
+        "purpose": "\"Tap to snap\", always on one line."
+      },
+      "countdown": {
+        "displayName": "Countdown",
+        "purpose": "The number on the live picture."
+      },
+      "guest-body": {
+        "displayName": "Guest body",
+        "purpose": "Guest page text. System type, because its policy allows no font file."
+      },
+      "guest-button": {
+        "displayName": "Guest button",
+        "purpose": "The guest page button."
+      }
     },
     "shadows": [
-      { "name": "ambient-card", "value": "0 12px 32px rgba(45, 38, 32, 0.1)", "purpose": "Booth overlays and raised panels (--shadow)." },
-      { "name": "setup-card", "value": "0 16px 42px rgba(45, 38, 32, 0.08)", "purpose": "Phone setup cards." },
-      { "name": "focus-halo", "value": "0 0 0 3px rgba(196, 92, 74, 0.14)", "purpose": "Booth input focus, with the border at rgba(196,92,74,.55)." },
-      { "name": "hanging-print", "value": "drop-shadow(0 1px 1px rgba(45,41,38,.16)) drop-shadow(0 14px 20px rgba(45,41,38,.2))", "purpose": "Guest strip, as a filter; paper hanging in light." },
-      { "name": "floating-save", "value": "inset 0 1px 0 rgba(255,255,255,.22), 0 2px 4px rgba(45,41,38,.16), 0 14px 26px -10px rgba(143,32,28,.5)", "purpose": "Guest Save button, glow tinted with wordmark red." },
-      { "name": "printer-body", "value": "0 2px 3px rgba(60,44,34,.16), 0 20px 30px -14px rgba(60,44,34,.45)", "purpose": "Guest printer band hanging over the page." },
-      { "name": "slot-recess", "value": "inset 0 3px 3px rgba(0,0,0,.85), 0 -1px 0 rgba(80,62,48,.3)", "purpose": "Guest printer slot; the one native near-black, because it is a hole." }
+      {
+        "name": "hung",
+        "value": "0 2px 4px rgba(0,0,0,.45), 0 20px 34px rgba(0,0,0,.5)",
+        "purpose": "Strips and QR code on the booth."
+      },
+      {
+        "name": "hung-phone",
+        "value": "0 2px 4px rgba(0,0,0,.45), 0 22px 40px rgba(0,0,0,.5)",
+        "purpose": "Strips in the designer and event gallery."
+      },
+      {
+        "name": "guest-strip",
+        "value": "drop-shadow(0 2px 2px rgba(0,0,0,.45)) drop-shadow(0 22px 20px rgba(0,0,0,.5))",
+        "purpose": "Guest page strip, as a filter."
+      },
+      {
+        "name": "dialog",
+        "value": "0 24px 60px rgba(0,0,0,.5)",
+        "purpose": "Booth dialogs."
+      }
     ],
     "motion": [
-      { "name": "booth-transition", "value": "220ms cubic-bezier(0.22, 1, 0.36, 1)", "purpose": "Default booth state transitions (--transition)." },
-      { "name": "press", "value": "150ms ease-out", "purpose": "Guest Save background and 1px press; studio buttons use .15s ease with scale(.97)." },
-      { "name": "guest-feed", "value": "cubic-bezier(.3, .7, .35, 1)", "purpose": "Each of three stepped paper feeds (300ms feed, 90ms hold); never linear tweens." },
-      { "name": "guest-zoom", "value": "cubic-bezier(.2, .75, .15, 1)", "purpose": "Strip zoom to full height and the Save button's 16px rise (380ms, delay 1750ms)." },
-      { "name": "guest-lift", "value": "470ms cubic-bezier(.55, 0, .8, .25)", "purpose": "Printer lifts away on ease-in, delay 1380ms." },
-      { "name": "guest-develop", "value": "1500ms cubic-bezier(.4, .1, .6, 1)", "purpose": "Warm haze (#cdc6bc) clears bottom-up across the photos, delay 200ms." },
-      { "name": "guest-sequence", "value": "2050ms", "purpose": "Whole print from image load; once per strip per phone; reduced motion and repeat visits open finished." }
+      {
+        "name": "control",
+        "value": "180ms cubic-bezier(.2,.8,.2,1)",
+        "purpose": "Colour fade on small controls."
+      },
+      {
+        "name": "breath",
+        "value": "6s ease-in-out infinite",
+        "purpose": "Start screen light; rests after 60 seconds."
+      },
+      {
+        "name": "ring",
+        "value": "3s cubic-bezier(.2,.6,.3,1) infinite",
+        "purpose": "Ring that leaves the start circle; rests after 60 seconds."
+      },
+      {
+        "name": "tap-flood",
+        "value": "320ms cubic-bezier(.8,0,.9,.7)",
+        "purpose": "Light fills the screen after a tap."
+      },
+      {
+        "name": "flash",
+        "value": "40ms ease-in, then 640ms cubic-bezier(.3,.55,.35,1)",
+        "purpose": "White flash when a photo is taken."
+      },
+      {
+        "name": "strip-ready",
+        "value": "appear 700ms",
+        "purpose": "The finished strip fades in over the photos."
+      },
+      {
+        "name": "code-ready",
+        "value": "appear 400ms",
+        "purpose": "The code fades in on the waiting card."
+      },
+      {
+        "name": "card-wait",
+        "value": "1.8s ease-in-out infinite",
+        "purpose": "Band of light over the blank card, only while waiting."
+      },
+      {
+        "name": "guest-print",
+        "value": "2050ms",
+        "purpose": "The whole print on the guest page. Keep as it is."
+      }
     ],
     "breakpoints": [
-      { "name": "setup-wide", "value": "620px" },
-      { "name": "studio-sheet", "value": "760px" }
+      {
+        "name": "setup-form",
+        "value": "620px",
+        "purpose": "Two form columns."
+      },
+      {
+        "name": "setup-wide",
+        "value": "940px",
+        "purpose": "Instructions beside fields."
+      },
+      {
+        "name": "designer-phone",
+        "value": "500px, or 760px in portrait",
+        "purpose": "Panel moves below the strip."
+      },
+      {
+        "name": "gallery-wide",
+        "value": "700px",
+        "purpose": "Wider gaps in the event gallery."
+      }
     ]
   },
   "components": [
@@ -50,99 +350,164 @@
       "name": "Primary Button",
       "kind": "button",
       "refersTo": "button-primary",
-      "description": "Booth primary action: terracotta fill, white semibold label, 52px tall.",
-      "html": "<button class=\"ds-btn-primary\">Start</button>",
-      "css": ".ds-btn-primary { min-height: 52px; min-width: 148px; padding: 0 16px; border: none; border-radius: 10px; background: #c45c4a; color: #fff; font-family: Outfit, system-ui, sans-serif; font-size: 0.875rem; font-weight: 600; line-height: 1; letter-spacing: -0.01em; cursor: pointer; transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), background 220ms cubic-bezier(0.22, 1, 0.36, 1); } .ds-btn-primary:active { transform: scale(0.98); } .ds-btn-primary:focus-visible { outline: 3px solid #2d2926; outline-offset: 3px; } .ds-btn-primary:disabled { opacity: 0.4; cursor: not-allowed; }"
+      "description": "The one white action on a screen.",
+      "html": "<button class=\"ds-primary\">Launch</button>",
+      "css": ".ds-primary{min-height:56px;padding:0 22px;border:0;border-radius:6px;background:#fff;color:#222326;font-family:'Schibsted Grotesk',system-ui,sans-serif;font-size:17px;font-weight:600;line-height:1.1;cursor:pointer;transition:background 180ms cubic-bezier(.2,.8,.2,1)}.ds-primary:active{background:#d9dada}.ds-primary:focus-visible{outline:2px solid #fff;outline-offset:2px}.ds-primary:disabled{opacity:.45}"
     },
     {
       "name": "Secondary Button",
       "kind": "button",
       "refersTo": "button-secondary",
-      "description": "Booth secondary action: ink-alpha fill with hairline border.",
-      "html": "<button class=\"ds-btn-secondary\">Back</button>",
-      "css": ".ds-btn-secondary { min-height: 52px; min-width: 148px; padding: 0 16px; border: 1px solid rgba(45, 38, 32, 0.12); border-radius: 10px; background: rgba(45, 38, 32, 0.06); color: #2d2926; font-family: Outfit, system-ui, sans-serif; font-size: 0.875rem; font-weight: 600; line-height: 1; letter-spacing: -0.01em; cursor: pointer; transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), background 220ms cubic-bezier(0.22, 1, 0.36, 1); } .ds-btn-secondary:hover { background: rgba(45, 38, 32, 0.1); } .ds-btn-secondary:active { transform: scale(0.98); } .ds-btn-secondary:focus-visible { outline: 3px solid #2d2926; outline-offset: 3px; }"
+      "description": "Every other filled button.",
+      "html": "<button class=\"ds-secondary\">Edit</button>",
+      "css": ".ds-secondary{min-height:56px;padding:0 22px;border:0;border-radius:6px;background:#393b40;color:#f5f5f2;font-family:'Schibsted Grotesk',system-ui,sans-serif;font-size:17px;font-weight:600;line-height:1.1;cursor:pointer;transition:background 180ms cubic-bezier(.2,.8,.2,1)}.ds-secondary:active{background:#484a50}.ds-secondary:focus-visible{outline:2px solid #fff;outline-offset:2px}.ds-secondary:disabled{opacity:.45}"
     },
     {
-      "name": "Text Input",
+      "name": "Danger Button",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "Confirms a delete.",
+      "html": "<button class=\"ds-danger\">Delete</button>",
+      "css": ".ds-danger{min-height:56px;padding:0 22px;border:0;border-radius:6px;background:#c4453a;color:#fff;font-family:'Schibsted Grotesk',system-ui,sans-serif;font-size:17px;font-weight:600;line-height:1.1;cursor:pointer;transition:background 180ms cubic-bezier(.2,.8,.2,1)}.ds-danger:active{background:#a93a30}.ds-danger:focus-visible{outline:2px solid #fff;outline-offset:2px}.ds-danger:disabled{opacity:.45}"
+    },
+    {
+      "name": "Text Field",
       "kind": "input",
       "refersTo": "input",
-      "description": "Raised-paper field with terracotta focus border and halo.",
-      "html": "<input class=\"ds-input\" placeholder=\"Event name\">",
-      "css": ".ds-input { width: 100%; max-width: 660px; min-height: 52px; padding: 0 16px; border: 1px solid rgba(45, 38, 32, 0.12); border-radius: 10px; background: #faf6f0; color: #2d2926; font-family: Outfit, system-ui, sans-serif; font-size: 1rem; transition: border-color 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1); } .ds-input::placeholder { color: #6b635b; opacity: 0.6; } .ds-input:focus { outline: none; border-color: rgba(196, 92, 74, 0.55); box-shadow: 0 0 0 3px rgba(196, 92, 74, 0.14); }"
+      "description": "Charcoal field; the border turns white while typing.",
+      "html": "<input class=\"ds-field\" placeholder=\"Event name\" aria-label=\"Event name\">",
+      "css": ".ds-field{width:100%;min-height:56px;padding:0 16px;border:1px solid transparent;border-radius:6px;background:#393b40;color:#f5f5f2;font-family:'Schibsted Grotesk',system-ui,sans-serif;font-size:17px;caret-color:#fff}.ds-field::placeholder{color:#b1b3b5;opacity:1}.ds-field:focus{outline:none;border-color:#fff}"
     },
     {
-      "name": "Event Card",
+      "name": "Rail Item",
+      "kind": "nav",
+      "refersTo": "rail-item-current",
+      "description": "Menu item; the current one sits on Control.",
+      "html": "<button class=\"ds-rail\" aria-current=\"page\"><svg viewBox=\"0 0 24 24\" width=\"20\" height=\"20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"3.5\" y=\"5\" width=\"17\" height=\"15.5\" rx=\"2\"/><path d=\"M3.5 10h17M8 2.8V6M16 2.8V6\"/></svg>Events</button>",
+      "css": ".ds-rail{width:84px;height:78px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;border:0;border-radius:8px;background:none;color:#b1b3b5;font-family:'Schibsted Grotesk',system-ui,sans-serif;font-size:15px;font-weight:500;line-height:1}.ds-rail:active,.ds-rail[aria-current]{background:#393b40;color:#f5f5f2}.ds-rail:focus-visible{outline:2px solid #fff;outline-offset:2px}"
+    },
+    {
+      "name": "Event Row",
       "kind": "card",
-      "refersTo": "card",
-      "description": "Raised paper card with hairline border on the paper ground.",
-      "html": "<article class=\"ds-card\"><h3 class=\"ds-card-title\">Anna & Leo</h3><p class=\"ds-card-meta\">12 June</p></article>",
-      "css": ".ds-card { display: flex; flex-direction: column; min-height: 180px; padding: 20px 24px 24px; border: 1px solid rgba(45, 38, 32, 0.12); border-radius: 16px; background: #faf6f0; color: #2d2926; font-family: Outfit, system-ui, sans-serif; } .ds-card-title { margin: auto 0 0; font-size: 1.25rem; font-weight: 600; line-height: 1.15; letter-spacing: -0.02em; } .ds-card-meta { margin: 4px 0 0; color: #6b635b; font-size: 0.875rem; }"
+      "refersTo": "event-row-selected",
+      "description": "The picked event in the list; no strip preview.",
+      "html": "<button class=\"ds-row\"><span><strong>Alex &amp; Jamie</strong>14 Feb 2027</span><span>128</span></button>",
+      "css": ".ds-row{width:100%;min-height:76px;display:grid;grid-template-columns:1fr auto;align-items:center;gap:16px;padding:10px 14px;border:0;border-radius:8px;background:#2b2c30;color:#b1b3b5;text-align:left;font-family:'Schibsted Grotesk',system-ui,sans-serif;font-size:16px}.ds-row strong{display:block;color:#f5f5f2;font-size:19px;font-weight:600;line-height:1.2}.ds-row:focus-visible{outline:2px solid #fff;outline-offset:2px}"
     },
     {
-      "name": "Status Pill",
-      "kind": "chip",
+      "name": "Warnings Box",
+      "kind": "custom",
+      "refersTo": "warnings-box",
+      "description": "One box for all warnings; opens a popup.",
+      "html": "<button class=\"ds-warnings\"><svg viewBox=\"0 0 24 24\" width=\"20\" height=\"20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 4 2.8 19.5h18.4Z\"/><path d=\"M12 10.5v4M12 17h.01\"/></svg>2 warnings. Tap to view</button>",
+      "css": ".ds-warnings{width:100%;min-height:60px;display:flex;align-items:center;gap:10px;padding:0 18px;border:0;border-radius:6px;background:#393b40;color:#f5f5f2;font-family:'Schibsted Grotesk',system-ui,sans-serif;font-size:17px;font-weight:600}.ds-warnings svg{color:#efbd63}.ds-warnings:active{background:#484a50}.ds-warnings:focus-visible{outline:2px solid #fff;outline-offset:2px}"
+    },
+    {
+      "name": "Start Circle",
+      "kind": "custom",
+      "refersTo": "start-circle",
+      "description": "White disc in a ring, centred at 512,300 on the booth.",
+      "html": "<div class=\"ds-start\"><span>Tap to snap</span></div>",
+      "css": ".ds-start{box-sizing:border-box;width:236px;height:236px;display:grid;place-items:center;padding:13px;border:4px solid #fff;border-radius:50%;background:#fff content-box;color:#222326;font-family:'Schibsted Grotesk',system-ui,sans-serif;font-size:30px;font-weight:600;line-height:1;letter-spacing:-.02em;white-space:nowrap}"
+    },
+    {
+      "name": "Hung Strip",
+      "kind": "custom",
       "refersTo": "",
-      "description": "Setup page connection status; ink-alpha pill, green when on.",
-      "html": "<span class=\"ds-pill\">Not connected</span> <span class=\"ds-pill ds-pill-on\">Connected</span>",
-      "css": ".ds-pill { display: inline-block; padding: 5px 11px; border-radius: 999px; background: rgba(45, 38, 32, 0.07); color: #6b635b; font-family: Outfit, system-ui, sans-serif; font-size: 0.8125rem; font-weight: 600; } .ds-pill-on { background: #e3f3e6; color: #28703f; }"
+      "description": "A bare print in a pool of light with a drop shadow.",
+      "html": "<div class=\"ds-hung\"><div></div></div>",
+      "css": ".ds-hung{padding:40px;display:inline-block;background:radial-gradient(closest-side,rgba(255,247,235,.2),rgba(255,247,235,.07) 55%,transparent) #222326}.ds-hung div{width:100px;height:300px;background:linear-gradient(#fff 3.33%,#b1b3b5 0 25.6%,#fff 0 27.2%,#b1b3b5 0 49.4%,#fff 0 51.1%,#b1b3b5 0 73.3%,#fff 0);box-shadow:0 2px 4px rgba(0,0,0,.45),0 20px 34px rgba(0,0,0,.5)}"
     },
     {
       "name": "Guest Save Button",
       "kind": "button",
       "refersTo": "guest-save",
-      "description": "The single floating action on the guest strip page; system UI type by CSP.",
-      "html": "<a class=\"ds-guest-save\" href=\"#\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14\"/></svg><span>Save to Photos</span></a>",
-      "css": ".ds-guest-save { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-width: 232px; min-height: 56px; padding: 0 26px; border: 0; border-radius: 16px; background: #c45c4a; color: #fff; font: 700 19px/1 system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; text-decoration: none; cursor: pointer; box-shadow: inset 0 1px 0 rgba(255,255,255,.22), 0 2px 4px rgba(45,41,38,.16), 0 14px 26px -10px rgba(143,32,28,.5); transition: background-color .15s ease-out, transform .15s ease-out; } .ds-guest-save svg { width: 20px; height: 20px; flex: none; } .ds-guest-save:hover { background: #b9513f; } .ds-guest-save:active { background: #a8473a; transform: translateY(1px); } .ds-guest-save:focus-visible { outline: 3px solid #2d2926; outline-offset: 3px; }"
-    },
-    {
-      "name": "Guest Printer",
-      "kind": "custom",
-      "refersTo": "",
-      "description": "Guest page only: matte warm-white printer end with recessed lip and slot (emboss filter omitted here; it needs the inline SVG defs).",
-      "html": "<div class=\"ds-printer\"><span class=\"ds-printer-mark\">piccie</span><div class=\"ds-lip\"><div class=\"ds-slot\"></div></div></div>",
-      "css": ".ds-printer { position: relative; width: 320px; height: 142px; border-radius: 0 0 22px 22px; overflow: hidden; background: linear-gradient(180deg, #fdfbf7 0%, #f9f5ef 55%, #f3eee6 100%); box-shadow: 0 2px 3px rgba(60,44,34,.16), 0 20px 30px -14px rgba(60,44,34,.45); } .ds-printer-mark { position: absolute; left: 0; right: 0; top: 24px; text-align: center; color: #faf7f2; font: 600 34px/1 system-ui, sans-serif; text-shadow: 0 -1px 0 #fff, 0 1.6px 2px rgba(60,44,34,.22); } .ds-lip { position: absolute; left: 0; right: 0; bottom: 0; height: 46px; background: linear-gradient(#e6dfd5 0, #ede7de 40%, #e9e2d8 82%, #d6cdc0 89%, #c9bfb1 100%); box-shadow: inset 0 1px 0 rgba(80,62,48,.18), inset 0 2px 0 rgba(255,255,255,.7); } .ds-slot { position: absolute; left: 50%; top: 12px; width: 172px; height: 9px; margin-left: -86px; border-radius: 2px; background: linear-gradient(#030202 0%, #120f0d 55%, #2b2420 100%); box-shadow: inset 0 3px 3px rgba(0,0,0,.85), 0 -1px 0 rgba(80,62,48,.3); } .ds-slot::after { content: ''; position: absolute; left: -3px; right: -3px; top: 100%; height: 3px; border-radius: 0 0 2px 2px; background: linear-gradient(#fffdf9, #efe8de); box-shadow: 0 1px 1px rgba(80,62,48,.18); }"
-    },
-    {
-      "name": "Guest Print",
-      "kind": "custom",
-      "refersTo": "guest-print",
-      "description": "The strip on pure white paper, hanging with a warm drop shadow; the brightest object on screen.",
-      "html": "<div class=\"ds-print\"><div class=\"ds-print-paper\"></div></div>",
-      "css": ".ds-print { width: 96px; aspect-ratio: 1 / 3; filter: drop-shadow(0 1px 1px rgba(45,41,38,.16)) drop-shadow(0 14px 20px rgba(45,41,38,.2)); } .ds-print-paper { height: 100%; background: #fff linear-gradient(to bottom, #cdc6bc 0 42%, rgba(205,198,188,.55) 50%, rgba(205,198,188,0) 58%) no-repeat 0 0 / 100% 60%; }"
+      "description": "The one action on the guest page.",
+      "html": "<a class=\"ds-save\" href=\"#\"><svg viewBox=\"0 0 24 24\" width=\"20\" height=\"20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14\"/></svg>Save to Photos</a>",
+      "css": ".ds-save{display:flex;align-items:center;justify-content:center;gap:10px;width:min(342px,100%);height:60px;padding:0 12px;border-radius:6px;background:#fff;color:#222326;font:500 18px/1 system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;text-decoration:none;transition:background-color .15s ease-out,transform .15s ease-out}.ds-save:hover{background:#e6e7e7}.ds-save:active{background:#d0d2d2;transform:translateY(1px)}.ds-save:focus-visible{outline:2px solid #fff;outline-offset:2px}"
     }
   ],
   "narrative": {
-    "northStar": "The Well-Made Booth",
-    "overview": "piccie is a physical object first: a round, matte, warm-white booth with a soft light ring, and every screen inherits that object's materials. Grounds are warm paper, ink is a dark warm brown rather than black, the single action colour is terracotta, and the photo strip is the one pure-white thing on screen. Surfaces are matte and lightly grained, never glossy; depth comes from soft, warm-tinted shadows and, on the guest page, from modelled machine parts (an embossed wordmark, a recessed slot, a lip).\n\nDensity is calm and touch-first. The booth kiosk runs on a 7\" 1024×600 panel with a 19px root, 52px controls and generous page padding; the phone setup page and template studio use the same palette and Outfit face at phone scale; the guest strip page is a single full-screen print with one floating action. Type is Outfit throughout, with tight negative tracking on headings, except on the guest page, where the strict inline-only CSP forbids any font file and the system UI stack stands in.\n\nThe guest page is the surface where the world is most literal: the end of a piccie printer hangs across the top of the screen and the strip develops out of its slot. Its parts (printer body, emboss, slot, lip, develop haze) are surface components, documented below, not global decoration for other screens.",
+    "northStar": "After Hours",
+    "overview": "A gallery after closing time. The walls are charcoal. Light falls on the photo strips and on the one thing you should tap. Everything else stays quiet: flat dark controls, plain words, no decoration. The booth itself is black, so the screens belong to it.\n\nThe booth screen is a fixed 1024x600 frame, touch only, on a Raspberry Pi 4. The menu is dense enough to run an event and has controls at least 56px high. The guest screens are read from a metre away, so they show one thing at a time. The phone setup page and the template designer use the same colours and typeface. The guest page and the event gallery use the same colours with system type, because their security policy allows no font file.\n\nThe start and result screens show a real-looking lit wall. It is made of flat pictures, not live 3D.",
     "keyCharacteristics": [
-      "Warm paper grounds, dark warm ink, one terracotta action colour.",
-      "The photo strip sits on pure white and is the brightest object on screen.",
-      "Matte, lightly grained surfaces; shadows always tinted warm brown.",
-      "Outfit at semibold with negative tracking; system UI only where CSP forbids fonts.",
-      "Lowercase \"piccie\" wordmark in deep wordmark red, used as an identity mark, never as a UI fill."
+      "Charcoal ground, with panels and controls one and two steps lighter.",
+      "One white action per screen, with dark lettering.",
+      "Strips are bare prints in a soft pool of light, with a drop shadow.",
+      "Green, amber and red only tell state.",
+      "Schibsted Grotesk in sentence case, with small 6px and 8px corners."
     ],
     "rules": [
-      { "name": "The One Voice Rule", "body": "Terracotta is the only saturated colour on a screen, and it marks the action. A screen has one filled terracotta action; everything else is ink or paper.", "section": "colors" },
-      { "name": "The Warm Ink Rule", "body": "No neutral greys and no black shadows. Text, borders and shadows are all warm brown (45,38,32-family) at varying alpha. The guest printer's slot is the one native exception: it is a hole, and it goes near-black (#030202 to #2b2424).", "section": "colors" },
-      { "name": "The Brightest Object Rule", "body": "The photo strip is printed on pure white (#ffffff) and is the brightest object on screen. Grounds stay paper; never place the strip on a white page.", "section": "colors" },
-      { "name": "The Tight Tracking Rule", "body": "Outfit is always tracked negative: -0.01em for body and labels, -0.02em for titles and headlines, -0.03em to -0.04em for display.", "section": "typography" },
-      { "name": "The Inline-Only Rule", "body": "The guest page's CSP is default-src 'none' with inline style only, so it loads no font file and uses the system UI stack. This is a hard constraint of the delivery format, not a lapse; every other surface uses self-hosted Outfit and never a font CDN (a CDN link stalled first paint at no-signal venues).", "section": "typography" },
-      { "name": "The Matte Grain Rule", "body": "Matte surfaces carry fractal-noise grain (feTurbulence baseFrequency .85): the booth overlays it at 14% opacity across the kiosk, and the guest printer body multiplies it at 45%. Grain is texture on a material, never a pattern.", "section": "elevation" }
+      {
+        "name": "The Charcoal Rule",
+        "body": "The ground is #222326. It is never near-black, and it never takes the colour of the event's strip.",
+        "section": "colors"
+      },
+      {
+        "name": "The One White Action Rule",
+        "body": "A screen has at most one white button. All other buttons are charcoal or plain text. On the result screen the white QR code is the action, so \"Take another\" is dark.",
+        "section": "colors"
+      },
+      {
+        "name": "The State Colour Rule",
+        "body": "Green, amber and red say how something is. Never use them for decoration, branding or a normal button.",
+        "section": "colors"
+      },
+      {
+        "name": "The Sentence Case Rule",
+        "body": "Interface text is in sentence case. No capitals for effect, and no small label above a heading.",
+        "section": "typography"
+      },
+      {
+        "name": "The Own Font Rule",
+        "body": "Serve the font from the booth, never from a font CDN. A slow venue connection once held up the first paint. Guest pages load no font at all.",
+        "section": "typography"
+      },
+      {
+        "name": "The Lit Paper Rule",
+        "body": "A featured strip gets light behind it, from the wall picture or the pool of light, and a drop shadow under it. Buttons and panels get neither.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Flat Room Rule",
+        "body": "The room is three 1024x600 pictures: `room-wall.jpg` (wall and shadows), `room-front.png` (clips and the shade on each strip) and `room-strip.jpg` (wall for the result screen and, fainter, for Events). They were rendered once in Blender from a 3D scene. The strip positions, sizes and angles in `web/css/app.css` match that render. Do not move a strip or change a picture without rendering the room again. Nothing is 3D at run time.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Pi Motion Rule",
+        "body": "The booth runs on a Pi 4. Anything that moves or loops may animate only `transform` and `opacity`. Never use blur filters. Small controls may fade their colour for 180ms when tapped.",
+        "section": "components"
+      },
+      {
+        "name": "The Rest Rule",
+        "body": "The start screen stops all motion after 60 seconds without a tap, with the light at full (`.motion-idle`). Any new looping animation there must stop too. A spinner or the waiting card's band of light may run only while something loads.",
+        "section": "components"
+      },
+      {
+        "name": "The Reduced Motion Rule",
+        "body": "Reduced motion ends animations at once. The countdown number still counts; the running line, the filling dot and the edge glow do not animate.",
+        "section": "components"
+      }
     ],
     "dos": [
-      "Do use Booth Paper (#f2ebe3) as the ground and Raised Paper (#faf6f0) one step up; reserve pure white for the photo strip and text on terracotta.",
-      "Do give each screen one filled Terracotta action and keep everything else ink or paper.",
-      "Do tint every shadow and border with warm ink (rgba(45,38,32,…)), never neutral black.",
-      "Do self-host Outfit and track it negative (-0.01em body, -0.02em titles, -0.03em display).",
-      "Do keep touch targets at 52px or taller on the booth and 56px for the guest Save button.",
-      "Do open any motion-led surface on its finished state for reduced motion and repeat visits, and never let an animation strand the photo or the save action."
+      "Do use charcoal #222326 as the ground on every screen and page.",
+      "Do give each screen one white action, and make the other buttons charcoal or text.",
+      "Do light the strip: light on the wall behind it and a drop shadow under it.",
+      "Do keep the start circle's centre at 512,300, with \"Tap to snap\" on one line inside.",
+      "Do keep main booth controls at least 56px high.",
+      "Do animate movement with `transform` and `opacity` only, and let the start screen rest after 60 seconds.",
+      "Do put all warnings behind one box, worst first.",
+      "Do render the room again if a strip on the wall has to move."
     ],
     "donts": [
-      "Don't load fonts, scripts or any external file on the guest page; its CSP allows inline style and script and https: images only.",
-      "Don't use Wordmark Red (#8f201c) as a button, link or text colour; it belongs to the wordmark.",
-      "Don't set the wordmark in anything but lowercase \"piccie\".",
-      "Don't use neutral greys or pure black for text or shadows; the only near-black is the printer slot, because it is a hole.",
-      "Don't place the strip on a white page; it must be the brightest object on screen."
+      "Don't use near-black as the ground, or tint the ground with the event's strip colour.",
+      "Don't use green, amber or red for anything but state.",
+      "Don't put an event name on the start screen.",
+      "Don't show \"Photo x of 3\" or a paper strip on the capture screen.",
+      "Don't add live 3D, blur filters or endless motion to the booth.",
+      "Don't show a strip preview for every event in the list.",
+      "Don't change the guest page's print animation or remove the strip's drop shadow.",
+      "Don't load a font, script or stylesheet from another server. The guest page's policy also blocks it."
     ]
   }
 }

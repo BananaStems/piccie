@@ -210,4 +210,6 @@ async function load() {
   }
 }
 
+// iPhones show a button's pressed look only on pages that listen for touches.
+document.addEventListener("touchstart", () => {}, { passive: true });
 load();

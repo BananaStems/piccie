@@ -4,9 +4,6 @@
   "default": true,
   "sort_order": 0,
   "colors": {
-    "idle_text": "#790014",
-    "idle_subtext": "#9a3347",
-    "accent": "#790014",
     "strip_background": "#ffffff",
     "strip_text": "#790014"
   },

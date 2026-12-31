@@ -6,6 +6,9 @@ const PHOTO_LOOKS = [
   ["bold", "Bold"],
 ];
 
+const MINUS_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg>';
+const PLUS_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+
 const PREVIEW_FREEZE_MS = 700;
 let pendingPatch = {};
 let settingsTimer = null;
@@ -40,16 +43,19 @@ export async function waitForRestartCycle({
 }
 
 async function showRestart(app, api, render, escapeHtml) {
-  app.innerHTML = `<div class="screen centered restart-screen"><div class="spinner"></div><h2>Restarting Piccie</h2><p>This can take a minute.</p></div>`;
+  // Nothing opened now would survive the restart.
+  document.getElementById("rail").hidden = true;
+  document.getElementById("booth-frame").classList.remove("has-rail");
+  app.innerHTML = `<div class="screen centered"><div class="spinner"></div><h1>Restarting Piccie</h1><p>This can take a minute.</p></div>`;
   try {
     await waitForRestartCycle({ checkStatus: () => api.status() });
     location.reload();
   } catch (error) {
     app.innerHTML = `
-      <div class="screen centered restart-screen">
-        <h2>Restart unsuccessful</h2>
+      <div class="screen centered">
+        <h1>Restart unsuccessful</h1>
         <p class="error-text">${escapeHtml(error.message)}</p>
-        <button class="btn btn-primary" id="restart-return" type="button">Return to settings</button>
+        <button class="btn" id="restart-return" type="button">Return to settings</button>
       </div>`;
     document.getElementById("restart-return").onclick = () => render();
   }
@@ -67,19 +73,19 @@ function formatValue(key, value) {
 }
 
 function slider({ id, label, key, value, min, max, step = 0.1, rowId = "", hidden = false }) {
-  return `<div class="set-row set-slider${hidden ? " hidden" : ""}"${rowId ? ` id="${rowId}"` : ""}>
-    <span class="set-label">${label}</span>
+  return `<div class="set-slider${hidden ? " hidden" : ""}"${rowId ? ` id="${rowId}"` : ""}>
+    <label class="set-label" for="${id}">${label}</label>
+    <output id="${id}-out" class="set-val">${formatValue(key, value)}</output>
     <span class="set-control">
-      <button type="button" class="set-step" data-target="${id}" data-delta="-${step}" aria-label="Decrease ${label}">−</button>
+      <button type="button" class="set-step" data-target="${id}" data-delta="-${step}" aria-label="Decrease ${label}">${MINUS_ICON}</button>
       <input type="range" id="${id}" data-key="${key}" min="${min}" max="${max}" step="${step}" value="${value}" />
-      <button type="button" class="set-step" data-target="${id}" data-delta="${step}" aria-label="Increase ${label}">+</button>
-      <output id="${id}-out" class="set-val">${formatValue(key, value)}</output>
+      <button type="button" class="set-step" data-target="${id}" data-delta="${step}" aria-label="Increase ${label}">${PLUS_ICON}</button>
     </span>
   </div>`;
 }
 
 function toggle({ id, label, key, checked }) {
-  return `<label class="set-row set-toggle">
+  return `<label class="set-toggle">
     <span class="set-label">${label}</span>
     <input type="checkbox" id="${id}" data-key="${key}" ${checked ? "checked" : ""} />
     <span class="set-switch" aria-hidden="true"></span>
@@ -87,7 +93,7 @@ function toggle({ id, label, key, checked }) {
 }
 
 function select({ id, label, key, value, options }) {
-  return `<label class="set-row set-select">
+  return `<label class="set-select">
     <span class="set-label">${label}</span>
     <select id="${id}" data-key="${key}">
       ${options.map((option) => `<option value="${option}"${option === value ? " selected" : ""}>${titleCaseOption(option)}</option>`).join("")}
@@ -95,12 +101,8 @@ function select({ id, label, key, value, options }) {
   </label>`;
 }
 
-function group(title, rows) {
-  return `<section class="set-group"><h3 class="set-group-title">${title}</h3>${rows.join("")}</section>`;
-}
-
-function lookCards(selected) {
-  return `<div class="look-grid">${PHOTO_LOOKS.map(([name, label]) => `
+function lookButtons(selected) {
+  return `<div class="segments" role="group" aria-label="Photo look">${PHOTO_LOOKS.map(([name, label]) => `
     <button class="look-card${name === selected ? " active" : ""}" type="button" data-look="${name}" aria-pressed="${name === selected}">${label}</button>`).join("")}</div>`;
 }
 
@@ -144,7 +146,7 @@ function startPreview() {
 
   const poll = () => {
     if (document.getElementById("settings-preview") !== canvas) return;
-    if (interacting()) {
+    if (interacting() || !canvas.offsetParent) { // offsetParent: null while another tab is open
       setTimeout(poll, 200);
       return;
     }
@@ -188,28 +190,24 @@ export async function renderSettingsScreen({ app, state, render, api, escapeHtml
   };
 
   app.innerHTML = `<div class="screen centered"><div class="spinner"></div></div>`;
+  const loading = app.firstElementChild; // gone once the operator opens something else
   let data;
   try {
     data = await api.getCameraSettings();
   } catch (error) {
+    if (!loading.isConnected) return;
     app.innerHTML = `
-      <div class="screen admin-page settings-screen has-bottom-bar">
-        <div class="admin-topbar"><h2 class="admin-section-title">Settings</h2></div>
-        <p class="error-text">${escapeHtml(error.message)}</p>
-        <nav class="bottom-bar" aria-label="Settings actions">
-          <button class="btn btn-secondary" type="button" id="settings-back">Back</button>
-        </nav>
+      <div class="screen settings-screen">
+        <header class="screen-head"><h1>Settings</h1></header>
+        <div class="settings-tab"><p class="error-text">${escapeHtml(error.message)}</p></div>
       </div>`;
-    document.getElementById("settings-back").onclick = () => {
-      state.view = "admin";
-      render();
-    };
     return;
   }
   const [performance, access] = await Promise.all([
     api.getPerformanceSettings().catch((error) => ({ error: error.message })),
     api.getAccessSettings().catch((error) => ({ error: error.message })),
   ]);
+  if (!loading.isConnected) return;
 
   const settings = data.settings;
   const options = data.options || {};
@@ -223,105 +221,113 @@ export async function renderSettingsScreen({ app, state, render, api, escapeHtml
     : "No supported Raspberry Pi detected";
   const performancePanel = performance.error
     ? `<p class="error-text">${escapeHtml(performance.error)}</p>`
-    : `<div class="performance-panel" data-detected-device="${escapeHtml(performance.detected_device || "")}" data-current-device="${escapeHtml(selectedDevice)}" data-current-mode="${selectedMode}" data-can-apply="${performance.can_apply ? "true" : "false"}">
-        <label class="set-row set-select">
-          <span class="set-label">Device</span>
-          <select id="performance-device">
-            ${performanceDevices.map((device) => `<option value="${escapeHtml(device.id)}" data-performance-available="${device.performance_available ? "true" : "false"}" data-detail="${escapeHtml(device.performance_detail)}"${device.id === selectedDevice ? " selected" : ""}>${escapeHtml(device.label)}</option>`).join("")}
-          </select>
-        </label>
-        <p class="performance-detected">Detected: ${escapeHtml(detectedLabel)}</p>
-        <div class="performance-options" role="group" aria-label="Performance mode">
-          <button type="button" class="performance-option${selectedMode === "standard" ? " active" : ""}" data-performance-mode="standard" aria-pressed="${selectedMode === "standard"}">Standard</button>
-          <button type="button" class="performance-option${selectedMode === "performance" ? " active" : ""}" data-performance-mode="performance" aria-pressed="${selectedMode === "performance"}">Performance</button>
+    : `<div class="settings-text performance-panel" data-detected-device="${escapeHtml(performance.detected_device || "")}" data-current-device="${escapeHtml(selectedDevice)}" data-current-mode="${selectedMode}" data-can-apply="${performance.can_apply ? "true" : "false"}">
+        <div>
+          <label class="field">
+            <span>Device</span>
+            <select id="performance-device">
+              ${performanceDevices.map((device) => `<option value="${escapeHtml(device.id)}" data-performance-available="${device.performance_available ? "true" : "false"}" data-detail="${escapeHtml(device.performance_detail)}"${device.id === selectedDevice ? " selected" : ""}>${escapeHtml(device.label)}</option>`).join("")}
+            </select>
+          </label>
+          <p>Detected: ${escapeHtml(detectedLabel)}</p>
+          <div class="segments" role="group" aria-label="Performance mode">
+            <button type="button" class="performance-option${selectedMode === "standard" ? " active" : ""}" data-performance-mode="standard" aria-pressed="${selectedMode === "standard"}">Standard</button>
+            <button type="button" class="performance-option${selectedMode === "performance" ? " active" : ""}" data-performance-mode="performance" aria-pressed="${selectedMode === "performance"}">Performance</button>
+          </div>
+          <p id="performance-detail"></p>
         </div>
-        <p class="performance-detail" id="performance-detail"></p>
-        <div class="performance-warning" id="performance-warning">
-          <strong>Overclocking can reduce stability.</strong>
-          <span>Use active cooling and a reliable power supply. Run Piccie for at least one hour and complete several test sessions before using it at an event.</span>
-          <label><input type="checkbox" id="performance-ack" /> I understand that performance mode can cause overheating, crashes or data loss.</label>
+        <div>
+          <div class="performance-warning" id="performance-warning">
+            <strong>Overclocking can reduce stability.</strong>
+            <span>Use active cooling and a reliable power supply. Run Piccie for at least one hour and complete several test sessions before using it at an event.</span>
+            <label><input type="checkbox" id="performance-ack" /> I understand that performance mode can cause overheating, crashes or data loss.</label>
+          </div>
+          <p id="performance-status" role="status"></p>
+          <button type="button" class="btn" id="performance-apply">Apply & restart</button>
         </div>
-        <p class="performance-status" id="performance-status"></p>
-        <button type="button" class="btn performance-apply" id="performance-apply">Apply & restart</button>
       </div>`;
   const accessPanel = access.error
     ? `<p class="error-text">${escapeHtml(access.error)}</p>`
     : `<div class="access-settings-panel">
         <form class="access-form" id="operator-pin-form" autocomplete="off">
-          <p class="access-description">Change the PIN used to open the menu and settings.</p>
-          <label class="access-field">
-            <span>New operator PIN</span>
+          <h2>Operator access</h2>
+          <p>Change the PIN used to open the menu and settings.</p>
+          <div class="field-pair">
+          <label class="field">
+            <span>New PIN</span>
             <input class="pin-input" id="new-operator-pin" type="text" inputmode="numeric" data-osk-layout="pin" pattern="[0-9]{4}" minlength="4" maxlength="4" autocomplete="off" autocapitalize="none" spellcheck="false" data-1p-ignore="true" data-lpignore="true" required />
           </label>
-          <label class="access-field">
+          <label class="field">
             <span>Confirm PIN</span>
             <input class="pin-input" id="confirm-operator-pin" type="text" inputmode="numeric" data-osk-layout="pin" pattern="[0-9]{4}" minlength="4" maxlength="4" autocomplete="off" autocapitalize="none" spellcheck="false" data-1p-ignore="true" data-lpignore="true" required />
           </label>
+          </div>
           <button class="btn btn-secondary" id="operator-pin-save" type="submit">Save PIN</button>
-          <p class="access-status" id="operator-pin-status" role="status"></p>
+          <p id="operator-pin-status" role="status"></p>
         </form>
         <div class="access-form">
-          <p class="access-description">Change cloud storage, the custom domain or the SSH key from a phone or computer on the same Wi-Fi.</p>
+          <h2>Cloud and remote access</h2>
+          <p>Change cloud storage, the custom domain or the SSH key from a phone or computer on the same Wi-Fi.</p>
           <button class="btn btn-secondary" id="setup-link-open" type="button">Open on phone or computer</button>
-          <p class="access-status" id="setup-link-status" role="status"></p>
+          <p id="setup-link-status" role="status"></p>
         </div>
       </div>`;
   const appVersion = escapeHtml(state.status?.version || "Unknown");
   const buildId = escapeHtml(state.status?.build || "Unknown");
-  const versionPanel = `<div class="version-panel">
-    <div class="version-release"><span>Piccie</span><strong>v${appVersion}</strong></div>
-    <span class="version-build">Build ${buildId}</span>
+  const versionPanel = `<div class="settings-text">
+  <div class="version-panel">
+    <strong>Piccie v${appVersion}</strong>
+    <span>Build ${buildId}</span>
   </div>
   <div class="access-form hidden" id="update-panel">
-    <p class="access-description" id="update-text" role="status"></p>
-    <div class="share-progress update-progress" id="update-progress" role="progressbar" aria-labelledby="update-text" aria-valuemin="0" aria-valuemax="100"><div></div></div>
-    <button class="btn btn-secondary" id="update-action" type="button"></button>
-  </div>`;
-  const groups = [
-    group("Photo", [
-      lookCards(settings.filter_name),
-      slider({ id: "set-filter-strength", label: "Strength", key: "filter_strength", value: settings.filter_strength, min: 0, max: 1, step: 0.05 }),
-    ]),
-    group("Camera", [
-      slider({ id: "set-ev", label: "Light", key: "exposure_value", value: settings.exposure_value, min: -2, max: 2, step: 0.1 }),
-      select({ id: "set-awb", label: "White balance", key: "awb_mode", value: settings.awb_mode, options: options.awb_mode || ["auto", "indoor", "daylight"] }),
-    ]),
-    group("Focus", [
-      toggle({ id: "set-af", label: "Continuous autofocus", key: "af_continuous", checked: settings.af_continuous }),
-      slider({ id: "set-lens", label: "Manual focus", key: "lens_position", value: settings.lens_position, min: 0, max: 10, step: 0.1, rowId: "row-lens", hidden: settings.af_continuous }),
-    ]),
-    group("System performance", [performancePanel]),
-    group("Operator access", [accessPanel]),
-    group("About", [versionPanel]),
+    <p id="update-text" role="status"></p>
+    <div class="share-progress" id="update-progress" role="progressbar" aria-labelledby="update-text" aria-valuemin="0" aria-valuemax="100"><div></div></div>
+    <button class="btn" id="update-action" type="button"></button>
+  </div></div>`;
+  const pictureControls = [
+    lookButtons(settings.filter_name),
+    slider({ id: "set-filter-strength", label: "Strength", key: "filter_strength", value: settings.filter_strength, min: 0, max: 1, step: 0.05 }),
+    slider({ id: "set-ev", label: "Light", key: "exposure_value", value: settings.exposure_value, min: -2, max: 2, step: 0.1 }),
+    select({ id: "set-awb", label: "White balance", key: "awb_mode", value: settings.awb_mode, options: options.awb_mode || ["auto", "indoor", "daylight"] }),
+    toggle({ id: "set-af", label: "Continuous autofocus", key: "af_continuous", checked: settings.af_continuous }),
+    slider({ id: "set-lens", label: "Manual focus", key: "lens_position", value: settings.lens_position, min: 0, max: 10, step: 0.1, rowId: "row-lens", hidden: settings.af_continuous }),
+  ];
+  const tabs = [
+    ["picture", "Picture", `<div class="settings-preview-col">
+        <div class="settings-preview-frame">
+          ${cameraAvailable
+            ? `<canvas id="settings-preview" class="settings-preview-img" aria-label="Live camera preview"></canvas>`
+            : `<p>Camera unavailable</p>`}
+        </div>
+        <button class="btn btn-quiet" type="button" id="settings-reset">Reset picture settings</button>
+      </div>
+      <div class="settings-controls drag-scroll">${pictureControls.join("")}</div>`],
+    ["performance", "Performance", performancePanel],
+    ["access", "Access", accessPanel],
+    ["about", "About", versionPanel],
   ];
 
   app.innerHTML = `
-    <div class="screen admin-page settings-screen has-bottom-bar">
-      <div class="admin-topbar"><h2 class="admin-section-title">Settings</h2></div>
-      <div class="settings-body">
-        <div class="settings-preview-col">
-          <div class="settings-preview-frame">
-            ${cameraAvailable
-              ? `<canvas id="settings-preview" class="settings-preview-img" aria-label="Live camera preview"></canvas>`
-              : `<div class="settings-preview-msg">Camera unavailable</div>`}
-          </div>
+    <div class="screen settings-screen">
+      <header class="screen-head">
+        <h1>Settings</h1>
+        <div class="tabs push" role="tablist" aria-label="Settings">
+          ${tabs.map(([name, label], index) => `<button type="button" role="tab" id="tab-${name}" aria-controls="panel-${name}" aria-selected="${!index}">${label}</button>`).join("")}
         </div>
-        <div class="settings-controls drag-scroll">${groups.join("")}</div>
-      </div>
-      <nav class="bottom-bar" aria-label="Settings actions">
-        <button class="btn btn-secondary" type="button" id="settings-back">Back</button>
-        <button class="btn btn-secondary" type="button" id="settings-reset">Reset</button>
-      </nav>
+      </header>
+      ${tabs.map(([name, , body], index) => `<section class="settings-tab is-${name}${name === "picture" ? "" : " drag-scroll"}" role="tabpanel" id="panel-${name}" aria-labelledby="tab-${name}"${index ? " hidden" : ""}>${body}</section>`).join("")}
     </div>`;
 
+  const openTab = (name) => tabs.forEach(([other]) => {
+    document.getElementById(`tab-${other}`).setAttribute("aria-selected", other === name);
+    document.getElementById(`panel-${other}`).hidden = other !== name;
+  });
+  tabs.forEach(([name]) => { document.getElementById(`tab-${name}`).onclick = () => openTab(name); });
   if (cameraAvailable) startPreview();
-  document.getElementById("settings-back").onclick = () => {
-    state.view = "admin";
-    render();
-  };
   document.getElementById("settings-reset").onclick = async () => {
     try {
       await api.resetCameraSettings();
+      if (state.view !== "settings") return;
       renderSettingsScreen({ app, state, render, api, escapeHtml, showConfirm });
     } catch (error) {
       showConfirm({ title: "Could not reset the camera", message: error.message, confirmLabel: "OK", cancelLabel: null });
@@ -422,11 +428,11 @@ export async function renderSettingsScreen({ app, state, render, api, escapeHtml
       button.disabled = false;
     }
     const overlay = document.createElement("div");
-    overlay.className = "confirm-overlay template-pair-overlay";
-    overlay.innerHTML = `<section class="template-pair-panel" role="dialog" aria-modal="true" aria-labelledby="setup-link-title">
-      <div><p class="setup-eyebrow">Cloud and remote access</p><h2 id="setup-link-title">Continue on your phone or computer</h2><p>Use the same Wi-Fi as the booth, and only a Wi-Fi you trust. The link stops working when you close this.</p><code>${escapeHtml(link.url)}</code><p>Setup code <strong>${escapeHtml(link.code)}</strong></p></div>
+    overlay.className = "confirm-overlay";
+    overlay.innerHTML = `<section class="wide-panel template-pair-panel" role="dialog" aria-modal="true" aria-labelledby="setup-link-title">
+      <div class="template-pair-copy"><h2 id="setup-link-title">Continue on your phone or computer</h2><p>Use the same Wi-Fi as the booth, and only a Wi-Fi you trust. The link stops working when you close this.</p><code>${escapeHtml(link.url)}</code><p>Setup code</p><strong class="setup-code">${escapeHtml(link.code)}</strong></div>
       <img src="/api/qr?data=${encodeURIComponent(link.link)}" alt="QR code to open booth settings" />
-      <button class="btn btn-secondary" type="button">Done</button>
+      <button class="btn" type="button">Done</button>
     </section>`;
     overlay.querySelector("button").onclick = async () => {
       overlay.remove();
@@ -519,6 +525,7 @@ export async function renderSettingsScreen({ app, state, render, api, escapeHtml
         blocked = true;
       } else if (unchanged) message = "This mode is already selected.";
       status.textContent = message;
+      status.classList.remove("error-text");
       apply.disabled = blocked || unchanged || (mode === "performance" && !acknowledge.checked);
     };
 
@@ -551,10 +558,10 @@ export async function renderSettingsScreen({ app, state, render, api, escapeHtml
         });
         await showRestart(app, api, render, escapeHtml);
       } catch (error) {
-        status.textContent = error.message;
-        status.classList.add("error-text");
         apply.textContent = "Apply & restart";
         refreshPerformance();
+        status.textContent = error.message;
+        status.classList.add("error-text");
       }
     });
     refreshPerformance();

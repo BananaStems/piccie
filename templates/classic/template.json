@@ -2,9 +2,6 @@
   "name": "Classic",
   "description": "Warm cream tones with gold accents — timeless wedding style",
   "colors": {
-    "idle_text": "#2d2926",
-    "idle_subtext": "#7a7268",
-    "accent": "#c97b4a",
     "strip_background": "#ffffff",
     "strip_text": "#2d2926"
   },

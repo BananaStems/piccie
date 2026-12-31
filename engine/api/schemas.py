@@ -144,10 +144,7 @@ class TemplateResponse(BaseModel):
     id: str
     name: str
     description: str
-    colors: dict[str, str]
     default: bool = False
-    strip_width: int = 600
-    strip_height: int = 1800
     photo_width: int = 600
     photo_height: int = 400
     custom: bool = False

@@ -1,7 +1,36 @@
-const SETTINGS_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V15z"/></svg>';
-const WIFI_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4.5 12a11 11 0 0 1 15 0"/><path d="M8 15.5a6 6 0 0 1 8 0"/><path d="M12 19h.01"/></svg>';
-const TEMPLATE_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M7 7h10M7 11h10M8 16h8"/></svg>';
-const POWER_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 2v10"/><path d="M6.3 5.7a8 8 0 1 0 11.4 0"/></svg>';
+import { BACK_ICON } from "./wifi.js";
+
+const icon = (path, size = 20) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
+const PLUS_ICON = icon('<path d="M12 5v14M5 12h14"/>', 22);
+const WARNING_ICON = icon('<path d="M12 4 2.8 19.5h18.4Z"/><path d="M12 10.5v4M12 17h.01"/>');
+const ONLINE_ICON = icon('<circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.2 2.4 2.4 4.6-5"/>');
+
+// Next event first, then the ones that have ended, latest first.
+const byDate = (a, b) => a.concluded - b.concluded || (a.concluded ? -1 : 1) * a.date.localeCompare(b.date);
+
+const freeSpace = ({ disk_free_mb: mb }) => (mb < 1024 ? `${mb} MB free` : `${Math.round(mb / 1024)} GB free`);
+
+// Worst first, in plain text.
+function warnings(status) {
+  const list = [];
+  if (status?.data_degraded) list.push("Storage fault. Photos and events will be lost after power-off. Check /data.");
+  if (status?.event_list_repaired) list.push("The event list was damaged and has been repaired. Some events or strips may be missing. Their photos are still on the card.");
+  // In a storage fault the disk is a small RAM disk; deleting events would not help.
+  if (status?.disk_low && !status.data_degraded) list.push(`Storage low (${freeSpace(status)}). Delete old events to keep shooting.`);
+  if (status?.r2_reachable === false) list.push(`Guests can't download yet: the booth can't reach your cloud storage. Check the Wi-Fi.${status.r2_last_error ? ` Details: ${status.r2_last_error}` : ""}`);
+  else if (!status?.wifi_ssid) list.push("No Wi-Fi. Guests can't download their photos until the booth is online.");
+  if (status?.upload_failed) list.push(`${status.upload_failed} photo upload${status.upload_failed === 1 ? "" : "s"} failed and will retry automatically.`);
+  return list;
+}
+
+const warningCount = (list) => `${list.length} warning${list.length === 1 ? "" : "s"}`;
+
+function statusMarkup(status, escapeHtml) {
+  const list = warnings(status);
+  if (list.length) return `<button class="warning-box${status?.data_degraded ? " is-critical" : ""}" type="button" id="warnings-btn">${WARNING_ICON}${warningCount(list)}. Tap to view</button>`;
+  const free = status.disk_free_mb ? ` ${freeSpace(status)}.` : "";
+  return `<p class="online-line">${ONLINE_ICON}<span>Online on ${escapeHtml(status.wifi_ssid)}.${free}</span></p>`;
+}
 
 export function renderAdminScreen({
   app,
@@ -16,108 +45,80 @@ export function renderAdminScreen({
   templateIndexForId,
   enterParty,
 }) {
-  const dataWarning = state.status?.data_degraded
-    ? `<p class="admin-disk-warning admin-data-warning">Storage fault. Photos and events will be lost after power-off. Check /data.</p>`
-    : "";
-  const repairedWarning = state.status?.event_list_repaired
-    ? `<p class="admin-disk-warning">The event list was damaged and has been repaired. Some events or strips may be missing. Their photos are still on the card.</p>`
-    : "";
-  // In a storage fault the disk is a small RAM disk; deleting events would not help.
-  const diskWarning = state.status?.disk_low && !state.status.data_degraded
-    ? `<p class="admin-disk-warning">Storage low (${state.status.disk_free_mb} MB free). Delete old events to keep shooting.</p>`
-    : "";
-  const cloudWarning = state.status?.r2_reachable === false
-    ? `<p class="admin-disk-warning">Guest downloads unavailable. ${escapeHtml(state.status.r2_last_error || "Check Wi-Fi and R2.")}</p>`
-    : "";
-  const uploadWarning = state.status?.upload_failed
-    ? `<p class="admin-disk-warning">${state.status.upload_failed} photo upload${state.status.upload_failed === 1 ? "" : "s"} failed and will retry automatically.</p>`
-    : "";
-  const wifiConnected = Boolean(state.status?.wifi_ssid);
-  const wifiLabel = state.status?.wifi_ssid || "No Wi-Fi";
-  app.innerHTML = `
-    <div class="screen admin-page admin-screen has-bottom-bar">
-      ${dataWarning}
-      ${repairedWarning}
-      ${diskWarning}
-      ${cloudWarning}
-      ${uploadWarning}
-      <div class="event-grid drag-scroll" id="event-grid">
-        ${state.events.length === 0 ? '<div class="empty-state"><p>No events yet</p></div>' : ""}
-        ${state.events.map((event) => `
-          <article class="event-card${event.concluded ? " is-concluded" : ""}">
-            <div class="event-card-body">
-              <div class="event-card-meta">
-                <time class="meta">${escapeHtml(formatDate(event.date))}</time>
-                <span class="event-count">${event.concluded ? "Concluded" : `${event.photo_count} strip${event.photo_count === 1 ? "" : "s"}`}</span>
-              </div>
-              <h3>${escapeHtml(event.name)}</h3>
-            </div>
-            <div class="event-actions">
-              <button class="event-action" type="button" data-action="edit" data-id="${event.id}">Edit</button>
-              <button class="event-action" type="button" data-action="gallery" data-id="${event.id}">Gallery</button>
-              <button class="event-action event-launch" type="button" data-action="launch" data-id="${event.id}" ${event.concluded ? 'disabled title="Edit the event end time to launch again"' : ""}><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.8v10.4c0 .8.9 1.3 1.6.8l7.4-5.2a1 1 0 0 0 0-1.6L5.6 2C4.9 1.5 4 2 4 2.8Z"/></svg>${event.concluded ? "Concluded" : "Launch"}</button>
-            </div>
-          </article>`).join("")}
+  const events = [...state.events].sort(byDate);
+  const event = events.find((item) => item.id === state.selectedEventId) || events[0];
+  const stripCount = (item) => `${item.photo_count} strip${item.photo_count === 1 ? "" : "s"}`;
+  // A template edited on a phone keeps its id, so its save time makes the address new.
+  const saved = encodeURIComponent(state.templates.find((item) => item.id === event?.template_id)?.created_at || "");
+  // An event with photos hangs its latest strip instead of the empty template.
+  const stripKey = event && `${event.id}:${event.photo_count}`;
+  const latestStrip = state.latestStrips[stripKey];
+  app.innerHTML = event ? `
+    <div class="screen admin-screen">
+      <div class="feature-strip hung${event.concluded ? " is-concluded" : ""}">
+        <img id="feature-strip" src="${latestStrip || `${api.previewUrl(event.template_id, event.line1, event.date, event.line2, event.date_separator)}&v=${saved}`}" alt="Strip for ${escapeHtml(event.name)}" draggable="false" />
       </div>
-      <nav class="bottom-bar admin-footer" aria-label="Main actions">
-        <button class="btn new-event-fab" type="button" id="new-event-btn">Create a new event</button>
-        <button class="wifi-chip settings-chip" type="button" id="settings-btn" aria-label="Camera settings">
-          <span class="wifi-chip-icon" aria-hidden="true">${SETTINGS_ICON}</span>
-          <span class="wifi-chip-label">Settings</span>
-        </button>
-        <button class="wifi-chip" type="button" id="templates-btn" aria-label="Manage templates">
-          <span class="wifi-chip-icon" aria-hidden="true">${TEMPLATE_ICON}</span>
-          <span class="wifi-chip-label">Templates</span>
-        </button>
-        <button class="wifi-chip${wifiConnected ? "" : " is-offline"}" type="button" id="wifi-btn"
-          aria-label="${wifiConnected ? `Wi-Fi settings. Connected to ${escapeHtml(wifiLabel)}` : "Wi-Fi settings. No network connected"}">
-          <span class="wifi-chip-icon" aria-hidden="true">${WIFI_ICON}</span>
-          <span class="wifi-chip-label">${escapeHtml(wifiLabel)}</span>
-        </button>
-        <button class="wifi-chip power-chip" type="button" id="shutdown-btn" aria-label="Safely shut down Piccie">
-          <span class="wifi-chip-icon" aria-hidden="true">${POWER_ICON}</span>
-          <span class="wifi-chip-label">Power</span>
-        </button>
-      </nav>
+      <section class="feature-copy">
+        <h1${event.name.length > 24 ? ' class="is-long"' : ""}>${escapeHtml(event.name)}</h1>
+        <p>${escapeHtml(event.line2)}</p>
+        <p>${escapeHtml(formatDate(event.date))}</p>
+        <p class="quiet">${event.concluded ? `${stripCount(event)}. This event has ended. Edit its end time to launch it again.` : event.photo_count ? stripCount(event) : "No strips yet"}</p>
+        <div class="feature-actions">
+          <button class="btn event-action event-launch" type="button" data-action="launch" data-id="${event.id}" ${event.concluded ? "disabled" : ""}>${event.concluded ? "Ended" : "Launch"}</button>
+          <button class="btn btn-secondary event-action" type="button" data-action="edit" data-id="${event.id}">Edit</button>
+          <button class="btn btn-secondary event-action" type="button" data-action="gallery" data-id="${event.id}">Gallery</button>
+        </div>
+      </section>
+      <section class="events">
+        <div class="events-head">
+          <h2>Events</h2>
+          <button class="btn btn-secondary" type="button" id="new-event-btn">${PLUS_ICON}New event</button>
+        </div>
+        <div class="event-grid drag-scroll" id="event-grid">
+          ${events.map((item) => `
+            <button class="event-row${item.concluded ? " is-concluded" : ""}" type="button" data-event="${item.id}" aria-pressed="${item.id === event.id}">
+              <span><strong>${escapeHtml(item.name)}</strong><span>${escapeHtml(formatDate(item.date))}</span></span>
+              <span>${item.concluded ? "Ended" : item.photo_count || ""}</span>
+            </button>`).join("")}
+        </div>
+        ${statusMarkup(state.status, escapeHtml)}
+      </section>
+    </div>` : `
+    <div class="screen admin-screen is-empty">
+      <div class="empty-state" id="event-grid">
+        <h1>No events yet</h1>
+        <p>Give your event a name, a date and a strip design. Then launch it here and hand the booth to your guests.</p>
+        <button class="btn" type="button" id="new-event-btn">${PLUS_ICON}New event</button>
+      </div>
+      ${statusMarkup(state.status, escapeHtml)}
     </div>`;
 
-  document.getElementById("wifi-btn")?.addEventListener("click", () => {
-    state.view = "wifi";
-    render();
+  document.getElementById("warnings-btn")?.addEventListener("click", () => {
+    const items = warnings(state.status);
+    showConfirm({ title: warningCount(items), items, critical: state.status?.data_degraded, confirmLabel: "Done", cancelLabel: null });
   });
-  document.getElementById("settings-btn")?.addEventListener("click", () => {
-    state.view = "settings";
-    render();
+  // The list keeps its place when another event is picked or the status changes.
+  const list = document.getElementById("event-grid");
+  list.scrollTop = state.eventListTop || 0;
+  list.onscroll = () => { state.eventListTop = list.scrollTop; };
+  app.querySelectorAll(".event-row").forEach((row) => {
+    row.onclick = () => {
+      state.selectedEventId = row.dataset.event;
+      render();
+    };
   });
+  if (event?.photo_count && !latestStrip) {
+    const strip = document.getElementById("feature-strip");
+    api.listEventSessions(event.id, 1).then(([latest]) => {
+      if (!latest?.strip_local_url) return;
+      state.latestStrips[stripKey] = latest.strip_local_url;
+      if (strip.isConnected) strip.src = latest.strip_local_url;
+    }).catch(() => {});
+  }
   // A phone can save a template at any time, so the list is read again when it is needed.
   const refreshTemplates = async () => {
     state.templates = await api.listTemplates().catch(() => state.templates);
   };
-  document.getElementById("templates-btn")?.addEventListener("click", async () => {
-    await refreshTemplates();
-    if (state.view !== "admin") return; // the operator went on while the list loaded
-    state.view = "templates";
-    render();
-  });
-  document.getElementById("shutdown-btn")?.addEventListener("click", async (event) => {
-    const button = event.currentTarget;
-    const confirmed = await showConfirm({
-      title: "Shut down Piccie?",
-      message: "Piccie will finish pending writes and power off safely. Do not unplug it until the screen is black and the green activity light has stopped.",
-      confirmLabel: "Shut down",
-      danger: true,
-    });
-    if (!confirmed) return;
-    button.disabled = true;
-    try {
-      await api.shutdown();
-      state.view = "shutting-down";
-      render();
-    } catch (error) {
-      button.disabled = false;
-      showConfirm({ title: "Could not shut down", message: error.message, confirmLabel: "OK", cancelLabel: null });
-    }
-  });
   document.getElementById("new-event-btn")?.addEventListener("click", async () => {
     const name = await promptText({ title: "Name your event", confirmLabel: "Create" });
     if (!name) return;
@@ -145,6 +146,7 @@ export function renderAdminScreen({
       const checking = launching ? showLaunchCheck() : null;
       try {
         const event = await api.getEvent(button.dataset.id);
+        state.selectedEventId = event.id;
         if (button.dataset.action === "edit") {
           await refreshTemplates();
           if (state.view !== "admin") return;
@@ -192,13 +194,13 @@ function showLaunchCheck() {
 
 function galleryQrMarkup(session, escapeHtml) {
   if (session?.r2_strip_url) {
-    if (!session.guest_qr_url) return `<p class="subtitle">Link expired. Use Download all event strips.</p>`;
+    if (!session.guest_qr_url) return `<p>Link expired. Use Download all event strips.</p>`;
     return `<img class="qr-code" src="/api/qr?data=${encodeURIComponent(session.guest_qr_url)}" alt="QR code to download this photo strip" /><p>Scan to download</p>`;
   }
   if (session?.upload_status === "failed" || session?.upload_status === "corrupt") {
-    return `<p class="error-text">Upload failed</p><p class="subtitle">${escapeHtml(session.upload_error || "Piccie will retry automatically.")}</p>`;
+    return `<p class="error-text">Upload failed</p><p>${escapeHtml(session.upload_error || "Piccie will retry automatically.")}</p>`;
   }
-  return `<p class="subtitle">Upload pending</p>`;
+  return `<p>Upload pending</p>`;
 }
 
 export function renderGalleryScreen({ app, state, render, api, escapeHtml, showConfirm }) {
@@ -211,12 +213,14 @@ export function renderGalleryScreen({ app, state, render, api, escapeHtml, showC
   const sessions = state.gallerySessions;
   const selected = state.selectedGallerySession;
   app.innerHTML = `
-    <div class="screen admin-page gallery-screen has-bottom-bar">
-      <div class="admin-topbar">
-        <h2 class="admin-section-title">${escapeHtml(event.name)}</h2>
-        <span class="topbar-status gallery-count">${sessions.length} strip${sessions.length === 1 ? "" : "s"}</span>
-      </div>
-      ${sessions.length === 0 ? `<div class="empty-state"><p>No photo strips yet</p></div>` : `
+    <div class="screen gallery-screen">
+      <header class="screen-head">
+        <button class="icon-btn" type="button" id="gallery-back" aria-label="Back to events">${BACK_ICON}</button>
+        <h1>${escapeHtml(event.name)}</h1>
+        <span class="quiet">${sessions.length} strip${sessions.length === 1 ? "" : "s"}</span>
+        <button class="btn push" type="button" id="gallery-share" ${sessions.length ? "" : "hidden"}>Download all event strips</button>
+      </header>
+      ${sessions.length === 0 ? `<div class="empty-state gallery-empty"><h1>No strips yet</h1><p>Strips appear here as guests take them.</p></div>` : `
         <div class="gallery-body">
           <div class="gallery-grid drag-scroll">
             ${sessions.map((session, index) => `<button class="gallery-thumb${session.id === selected?.id ? " selected" : ""}" type="button" data-session="${session.id}" aria-label="View photo strip ${sessions.length - index}" aria-pressed="${session.id === selected?.id}">
@@ -225,16 +229,12 @@ export function renderGalleryScreen({ app, state, render, api, escapeHtml, showC
           </div>
           <div class="gallery-detail">
             <div class="gallery-strip-panel">
-              <img src="${selected.strip_local_url}" alt="Selected photo strip" />
-              <button class="gallery-delete" type="button" id="gallery-delete">Delete strip</button>
+              <div class="hung"><img id="gallery-strip" src="${selected.strip_local_url}" alt="Selected photo strip" /></div>
+              <button class="btn btn-quiet is-danger gallery-delete" type="button" id="gallery-delete">Delete strip</button>
             </div>
             <div class="gallery-qr-panel">${galleryQrMarkup(selected, escapeHtml)}</div>
           </div>
         </div>`}
-      <nav class="bottom-bar" aria-label="Gallery actions">
-        <button class="btn btn-secondary" type="button" id="gallery-back">Back</button>
-        <button class="btn" type="button" id="gallery-share" ${sessions.length ? "" : "disabled"}>Download all event strips</button>
-      </nav>
     </div>`;
 
   const grid = app.querySelector(".gallery-grid");
@@ -278,7 +278,7 @@ export function renderGalleryScreen({ app, state, render, api, escapeHtml, showC
       app.querySelector(".gallery-thumb.selected")?.classList.remove("selected");
       app.querySelectorAll(".gallery-thumb").forEach((item) => item.setAttribute("aria-pressed", item === thumb));
       thumb.classList.add("selected");
-      app.querySelector(".gallery-strip-panel img").src = next.strip_local_url;
+      document.getElementById("gallery-strip").src = next.strip_local_url;
       app.querySelector(".gallery-qr-panel").innerHTML = galleryQrMarkup(next, escapeHtml);
     };
   });
@@ -361,21 +361,20 @@ export function renderGalleryScreen({ app, state, render, api, escapeHtml, showC
 
   function showEventShare(url) {
     const overlay = document.createElement("div");
-    overlay.className = "confirm-overlay event-share-overlay";
-    overlay.innerHTML = `<section class="event-share-panel" role="dialog" aria-modal="true" aria-labelledby="event-share-title">
+    overlay.className = "confirm-overlay";
+    overlay.innerHTML = `<section class="wide-panel event-share-panel" role="dialog" aria-modal="true" aria-labelledby="event-share-title">
       <div class="event-share-copy">
-        <p class="setup-eyebrow">Event gallery</p>
         <h2 id="event-share-title">Ready to share</h2>
         <p>Scan this code to download every strip and original photo, or copy the private link. Photos taken after this link was made are not included: tap New link to add them.</p>
         <code id="event-share-url">${escapeHtml(url)}</code>
-        <p class="event-share-status" id="event-share-status" role="status"></p>
+        <p id="event-share-status" role="status"></p>
       </div>
-      <div class="event-share-qr"><img src="/api/qr?data=${encodeURIComponent(url)}" alt="QR code for this event gallery" /></div>
+      <img src="/api/qr?data=${encodeURIComponent(url)}" alt="QR code for this event gallery" />
       <div class="event-share-actions">
         <button class="btn btn-secondary" type="button" id="event-share-disable">Disable</button>
         <button class="btn btn-secondary" type="button" id="event-share-regenerate">New link</button>
-        <button class="btn" type="button" id="event-share-copy">Copy link</button>
-        <button class="btn btn-secondary" type="button" id="event-share-done">Done</button>
+        <button class="btn btn-secondary" type="button" id="event-share-copy">Copy link</button>
+        <button class="btn" type="button" id="event-share-done">Done</button>
       </div>
     </section>`;
     document.getElementById("booth-frame").appendChild(overlay);

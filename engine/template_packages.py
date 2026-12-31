@@ -273,9 +273,6 @@ def install_template(registry: TemplateRegistry, payload: dict, replace: Templat
                 "name": name,
                 "description": "Created in Template Studio",
                 "colors": {
-                    "idle_text": "#29231e",
-                    "idle_subtext": "#756c63",
-                    "accent": "#df6c3f",
                     "strip_background": background,
                     "strip_text": "#29231e",
                 },

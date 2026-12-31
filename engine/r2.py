@@ -443,36 +443,69 @@ class R2Uploader:
         archive_url: str,
     ) -> bytes:
         title = html.escape(event_name)
-        date = html.escape(event_date)
-        cards = "".join(
+        try:
+            date = f"{datetime.strptime(event_date, '%Y-%m-%d'):%-d %b %Y}"
+        except ValueError:
+            date = html.escape(event_date)
+        strips = "".join(
             (
                 '<a class="strip" href="{url}" download>'
-                '<img src="{url}" alt="Photo strip {number}" loading="lazy">'
+                '<img src="{url}" width="600" height="1800" alt="Photo strip {number}" loading="lazy">'
                 '<span>Download strip {number}</span></a>'
             ).format(url=html.escape(url, quote=True), number=index)
             for index, url in enumerate(strip_urls, 1)
         )
-        if not cards:
-            cards = "<p>No photo strips have uploaded yet.</p>"
+        content = (
+            f'<section class="grid">{strips}</section>'
+            if strips
+            else '<p class="empty">No photo strips have uploaded yet.</p>'
+        )
         archive_url = html.escape(archive_url, quote=True)
         document = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#222326">
+<meta name="color-scheme" content="dark">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https:; style-src 'unsafe-inline';">
 <title>{title} — Piccie</title>
 <style>
-*{{box-sizing:border-box}}body{{margin:0;background:#fff7fb;color:#2c1723;font-family:Arial,sans-serif}}
-main{{width:min(1100px,100%);margin:auto;padding:40px 20px 80px}}header{{text-align:center;margin-bottom:32px}}
-h1{{margin:0 0 8px;font-size:clamp(2rem,7vw,4rem)}}p{{color:#6d5261}}.all{{display:inline-block;
-margin-top:12px;padding:12px 18px;border-radius:999px;background:#2c1723;color:white;text-decoration:none}}
-.grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:20px}}.strip{{display:flex;
-flex-direction:column;gap:10px;padding:12px;border-radius:18px;background:white;color:#2c1723;text-decoration:none;
-box-shadow:0 8px 30px #47243818}}.strip img{{width:100%;height:auto;border-radius:10px}}.strip span{{padding:4px 6px 8px}}
-</style></head><body><main><header><p>Piccie event gallery</p><h1>{title}</h1><p>{date}</p>
-<a class="all" href="{archive_url}" download>Download all strips + original photos</a></header>
-<section class="grid">{cards}</section></main></body></html>"""
+:root{{color-scheme:dark;--wall:#222326;--panel:#2b2c30;--pressed:#484a50;--label:#f5f5f2;--second:#d0d2d2;--muted:#b1b3b5;
+--lit:#ffffff;--on-lit:#222326;scrollbar-color:var(--pressed) var(--wall);overflow-x:hidden}}
+*{{box-sizing:border-box}}
+body{{margin:0;overflow:hidden;background:var(--wall);color:var(--label);
+font:16px/1.4 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}}
+::selection{{background:var(--second);color:var(--on-lit)}}
+a{{color:inherit;-webkit-tap-highlight-color:transparent}}
+a:focus-visible{{outline:2px solid var(--lit);outline-offset:2px}}
+main{{width:min(1120px,100%);margin:auto;padding:40px 20px 32px}}
+header{{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:28px 48px;margin-bottom:48px}}
+header div{{flex:1 1 320px;min-width:0}}
+h1{{margin:0;font-size:clamp(2rem,6vw,3.25rem);font-weight:600;line-height:1.1;letter-spacing:-.02em;overflow-wrap:anywhere;text-wrap:balance}}
+header p{{margin:10px 0 0;color:var(--second)}}
+.all{{display:flex;align-items:center;justify-content:center;min-height:60px;max-width:100%;padding:8px 20px;border-radius:6px;
+background:var(--lit);color:var(--on-lit);font-size:1.0625rem;font-weight:500;text-align:center;text-wrap:balance;text-decoration:none;
+transition:background-color .15s ease-out}}
+.grid{{isolation:isolate;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(150px,calc(50% - 14px)),1fr));gap:36px 28px}}
+.strip{{position:relative;color:var(--second);text-align:center}}
+/* Light and shadow lie under every strip, so a strip never shades its neighbour. */
+.strip::before,.strip::after{{content:"";position:absolute;pointer-events:none}}
+.strip::before{{z-index:-2;inset:-22% -90%;
+background:radial-gradient(closest-side,rgba(255,247,235,.2),rgba(255,247,235,.07) 55%,transparent)}}
+.strip::after{{z-index:-1;inset:0 0 auto;aspect-ratio:1/3;box-shadow:0 2px 4px rgba(0,0,0,.45),0 22px 40px rgba(0,0,0,.5)}}
+.strip img{{display:block;width:100%;height:auto;background:var(--panel)}}
+.strip span{{display:inline-block;padding:14px 4px;font-size:.9375rem;font-weight:500;line-height:20px;
+text-decoration:underline;text-decoration-color:var(--muted);text-underline-offset:4px}}
+.empty{{margin:0;padding:64px 0 96px;color:var(--second);font-size:1.125rem}}
+footer{{margin-top:48px;color:var(--muted);font-size:.875rem}}
+@media (min-width:700px){{main{{padding-top:64px}}.grid{{gap:48px 40px}}}}
+@media (hover:hover){{.all:hover{{background:#e6e7e7}}.strip:hover span{{color:var(--label);text-decoration-color:currentColor}}}}
+.all:active{{background:var(--second)}}.strip:active span{{color:var(--muted)}}
+@media (prefers-reduced-motion:reduce){{.all{{transition:none}}}}
+</style></head><body><main><header><div><h1>{title}</h1><p>{date}</p></div>
+<a class="all" href="{archive_url}" download>Download all strips and original photos</a></header>
+{content}<footer>Piccie photobooth</footer></main></body></html>"""
         return document.encode("utf-8")
 
     def verify_guest_download(

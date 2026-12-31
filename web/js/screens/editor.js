@@ -1,9 +1,17 @@
 import { api } from "../api.js";
+import { BACK_ICON } from "./wifi.js";
 
 const EDIT_ICON_SVG =
   '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
 const TEMPLATE_TICK_SVG =
-  '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>';
+  '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7"/></svg>';
+
+const LONG_DATE = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
+export function longDate(iso) {
+  const date = new Date(`${iso}T00:00:00Z`);
+  return Number.isNaN(date.getTime()) ? iso || "" : LONG_DATE.format(date);
+}
 
 export function isoToDisplay(iso, separator = "/") {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || "");
@@ -47,13 +55,13 @@ function previewSource(templateId, line1, date, line2, separator) {
 }
 
 function templateRailMarkup(state, escapeHtml, { line1, line2, date, date_separator }, selectedId) {
-  if (!state.templates.length) return '<p class="subtitle">No templates available</p>';
+  if (!state.templates.length) return '<p class="quiet">No templates available</p>';
   const cards = state.templates.map((template, index) => ({ template, index }))
     .filter(({ template }) => !template.archived || template.id === selectedId)
     .map(({ template, index }) => `
     <div class="template-card${index === state.templateIndex ? " selected" : ""}" data-idx="${index}" role="button" tabindex="0" aria-label="Select ${escapeHtml(template.name)} template">
-      <span class="template-tick" aria-hidden="true">${TEMPLATE_TICK_SVG}</span>
-      <img class="template-card-img" src="${previewSource(template.id, line1, date, line2, date_separator)}" alt="${escapeHtml(template.name)} preview" draggable="false" />
+      <div class="hung"><img class="template-card-img" src="${previewSource(template.id, line1, date, line2, date_separator)}" alt="${escapeHtml(template.name)} preview" draggable="false" /></div>
+      <span class="template-name">${TEMPLATE_TICK_SVG}<span>${escapeHtml(template.name)}</span></span>
     </div>`).join("");
   return `<div class="template-rail" id="tpl-rail">${cards}</div>`;
 }
@@ -128,41 +136,38 @@ export function renderEditorScreen({ app, state, render, escapeHtml, promptText,
     date_separator: event.date_separator || "/",
   };
   app.innerHTML = `
-    <div class="screen admin-page event-editor-screen has-bottom-bar">
-      <div class="editor-header">
-        <h1 class="editor-title" id="ev-title">${escapeHtml(event.name || "New event")}</h1>
-        <button class="editor-title-edit" type="button" id="edit-name-btn" aria-label="Edit event name">${EDIT_ICON_SVG}</button>
-      </div>
+    <div class="screen event-editor-screen">
+      <header class="screen-head">
+        <button class="icon-btn" type="button" id="cancel-edit-event" aria-label="Back to events">${BACK_ICON}</button>
+        <h1 id="ev-title">${escapeHtml(event.name || "New event")}</h1>
+        <button class="icon-btn is-plain" type="button" id="edit-name-btn" aria-label="Edit event name">${EDIT_ICON_SVG}</button>
+        <button class="btn push" type="button" id="save-event">${existing ? "Save" : "Create"}</button>
+      </header>
       <div class="edit-columns">
         <div class="edit-col-main drag-scroll">
           <div class="form-stack">
-            <div class="form-group"><label>Heading</label><input id="edit-ev-line1" value="${escapeHtml(event.line1)}" /></div>
-            <div class="form-group"><label>Subheading</label><input id="edit-ev-line2" value="${escapeHtml(event.line2)}" /></div>
-            <div class="form-group"><label>Event date</label><input id="edit-ev-date" class="osk-date" type="text" maxlength="10" value="${escapeHtml(isoToDisplay(event.date))}" placeholder="DD/MM/YY" /></div>
-            <div class="form-group"><label>Event ends</label><div class="event-end-fields">
-              <input id="edit-ev-end-date" class="osk-date" type="text" maxlength="10" value="${escapeHtml(end.date)}" placeholder="DD/MM/YY" aria-label="Event end date" />
-              <input id="edit-ev-end-time" class="osk-date" type="text" maxlength="5" value="${escapeHtml(end.time)}" placeholder="23:59" aria-label="Event end time" />
-            </div></div>
-            <div class="form-group"><label for="edit-date-separator">Date on strip</label><select id="edit-date-separator">
-              <option value="/"${(event.date_separator || "/") === "/" ? " selected" : ""}>DD/MM/YY</option>
-              <option value="."${event.date_separator === "." ? " selected" : ""}>DD.MM.YY</option>
-            </select></div>
+            <label class="field"><span>Heading</span><input id="edit-ev-line1" autocomplete="off" value="${escapeHtml(event.line1)}" /></label>
+            <label class="field"><span>Subheading</span><input id="edit-ev-line2" autocomplete="off" value="${escapeHtml(event.line2)}" /></label>
+            <div class="field-pair">
+              <label class="field"><span>Event date</span><input id="edit-ev-date" class="osk-date" type="text" maxlength="10" value="${escapeHtml(isoToDisplay(event.date))}" placeholder="DD/MM/YY" /></label>
+              <label class="field"><span>Date on strip</span><select id="edit-date-separator">
+                <option value="/"${(event.date_separator || "/") === "/" ? " selected" : ""}>DD/MM/YY</option>
+                <option value="."${event.date_separator === "." ? " selected" : ""}>DD.MM.YY</option>
+              </select></label>
+            </div>
+            <div class="field-pair">
+              <label class="field"><span>Event ends</span><input id="edit-ev-end-date" class="osk-date" type="text" maxlength="10" value="${escapeHtml(end.date)}" placeholder="DD/MM/YY" /></label>
+              <label class="field"><span>End time</span><input id="edit-ev-end-time" class="osk-date" type="text" maxlength="5" value="${escapeHtml(end.time)}" placeholder="23:59" /></label>
+            </div>
           </div>
-          <p id="edit-ev-err" class="error-text"></p>
+          <p id="edit-ev-err" class="error-text" role="alert"></p>
+          ${existing ? `<div class="edit-remove">
+            <button class="btn btn-quiet" type="button" id="clear-photos" ${event.photo_count === 0 ? "disabled" : ""}>Clear photos (${event.photo_count})</button>
+            <button class="btn btn-quiet is-danger" type="button" id="delete-event">Delete event</button>
+          </div>` : ""}
         </div>
-        <div class="edit-col-template">
-          <label class="field-label">Template</label>
-          ${templateRailMarkup(state, escapeHtml, initialPreview, event.template_id)}
-        </div>
+        ${templateRailMarkup(state, escapeHtml, initialPreview, event.template_id)}
       </div>
-      <nav class="bottom-bar editor-bar" aria-label="Event actions">
-        <button class="btn btn-secondary" type="button" id="cancel-edit-event">Back</button>
-        <div class="editor-bar-actions">
-          ${existing ? `<button class="btn btn-secondary" type="button" id="clear-photos" ${event.photo_count === 0 ? "disabled" : ""}>Clear photos (${event.photo_count})</button>` : ""}
-          ${existing ? `<button class="btn btn-danger" type="button" id="delete-event">Delete</button>` : ""}
-          <button class="btn" type="button" id="save-event">${existing ? "Save" : "Create"}</button>
-        </div>
-      </nav>
     </div>`;
 
   bindTemplateRail(state);
@@ -218,8 +223,8 @@ export function renderEditorScreen({ app, state, render, escapeHtml, promptText,
         date_separator,
         template_id: template.id,
       };
-      if (existing) await api.updateEvent(event.id, payload);
-      else await api.createEvent(payload);
+      const saved = existing ? await api.updateEvent(event.id, payload) : await api.createEvent(payload);
+      state.selectedEventId = saved.id;
       state.events = await api.listEvents();
       state.editingEvent = null;
       state.view = "admin";

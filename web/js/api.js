@@ -56,7 +56,7 @@ export const api = {
   listEvents: () => request("/events"),
   createEvent: (data) => request("/events", { method: "POST", body: JSON.stringify(data) }),
   getEvent: (id) => request(`/events/${id}`),
-  listEventSessions: (id) => request(`/events/${id}/sessions`),
+  listEventSessions: (id, limit) => request(`/events/${id}/sessions${limit ? `?limit=${limit}` : ""}`),
   updateEvent: (id, data) => request(`/events/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
   getEventShareProgress: (id) => request(`/events/${id}/share/progress`),
   // The kiosk shows upload progress meanwhile, and boto3's own read timeout ends a dead

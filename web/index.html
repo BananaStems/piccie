@@ -12,8 +12,15 @@
 </head>
 <body>
   <div id="booth-frame" aria-label="Piccie display 1024 by 600">
-    <div id="grain" aria-hidden="true"></div>
     <div id="flash-overlay" aria-hidden="true"></div>
+    <nav id="rail" class="rail" aria-label="Menu" hidden>
+      <img src="/assets/piccie-wordmark.svg" alt="piccie" />
+      <button type="button" id="events-btn"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 2.8V6M16 2.8V6"/></svg><span>Events</span></button>
+      <button type="button" id="templates-btn"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7.5" y="2.8" width="9" height="18.4" rx="1.2"/><path d="M7.5 7.6h9M7.5 12.4h9"/></svg><span>Templates</span></button>
+      <button type="button" id="settings-btn"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V15z"/></svg><span>Settings</span></button>
+      <button type="button" id="wifi-btn"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 9.5a14 14 0 0 1 19 0"/><path d="M5.8 13.2a9 9 0 0 1 12.4 0"/><path d="M9.1 16.8a4.2 4.2 0 0 1 5.8 0"/><path d="M12 20h.01"/></svg><span>Wi-Fi</span></button>
+      <button type="button" id="shutdown-btn"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v8.5"/><path d="M6.6 6.4a8 8 0 1 0 10.8 0"/></svg><span>Power</span></button>
+    </nav>
     <main id="app"></main>
     <aside id="osk-panel" class="osk-panel" hidden aria-label="On-screen keyboard">
       <div id="osk-keys" class="osk-keys"></div>

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="web/assets/piccie-wordmark.svg" alt="piccie" width="220">
+  <img src="docs/images/piccie-wordmark.svg" alt="piccie" width="220">
 </p>
 
 <p align="center"><strong>Make the booth &amp; the memories</strong></p>
@@ -42,8 +42,8 @@
 
 **For guests**
 
-- A big "Tap to start" screen, a countdown ring, three photos and a finished
-  strip in seconds.
+- A "Tap to snap" screen with the party's newest strips on the wall behind it,
+  a countdown, three photos and a finished strip in seconds.
 - A QR code that downloads their strip straight to their phone, where it
   slides out of a little printer.
 - Nothing to install and no network to join.

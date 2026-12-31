@@ -1201,6 +1201,23 @@ def test_gallery_thumbnail_is_small_and_cached(client):
     assert test_client.get(f"/api/sessions/{session.id}/photos/1").content == photo.read_bytes()
 
 
+def test_the_start_screen_gets_a_small_strip(client):
+    import io
+
+    from PIL import Image
+
+    test_client, app = client
+    event = app.state.storage.create_event("Wedding", "2099-08-01", "classic")
+    session = app.state.storage.create_session(event.id)
+    strip = Path(session.local_path) / "strip.jpg"
+    Image.new("RGB", (600, 1800), "#c0ffee").save(strip)
+
+    small = test_client.get(f"/api/sessions/{session.id}/strip?thumb=1")
+
+    assert Image.open(io.BytesIO(small.content)).size == (110, 330)
+    assert test_client.get(f"/api/sessions/{session.id}/strip").content == strip.read_bytes()
+
+
 def test_degraded_storage_never_asks_for_first_time_setup(tmp_path, monkeypatch):
     from engine.api import routes
 

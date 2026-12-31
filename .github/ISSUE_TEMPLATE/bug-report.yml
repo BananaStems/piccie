@@ -15,7 +15,7 @@ body:
       label: How can we make it happen again?
       placeholder: |
         1. Start an event
-        2. Tap to start
+        2. Tap to snap
         3. ...
   - type: input
     id: version

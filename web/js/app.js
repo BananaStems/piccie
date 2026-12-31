@@ -1,16 +1,11 @@
 import { api } from "./api.js";
-import {
-  attachCaptureRing,
-  detachCaptureRing,
-  startRingCountdown,
-  stopRingCountdown,
-} from "./capture-ring.js";
+import { startCountdown, stopCountdown } from "./countdown.js";
 import { initCornerTap, runProtectedCornerExit } from "./corner-tap.js";
 import { closeOnScreenKeyboard, initOnScreenKeyboard } from "./osk.js";
 import { renderAdminScreen, renderGalleryScreen } from "./screens/admin.js";
 import {
   defaultTemplateIndex,
-  isoToDisplay,
+  longDate,
   renderEditorScreen,
   templateIndexForId,
 } from "./screens/editor.js";
@@ -20,11 +15,11 @@ import { renderWifiScreen } from "./screens/wifi.js";
 import { renderOnboardingScreen } from "./screens/onboarding.js";
 
 const app = document.getElementById("app");
-const WIFI_OFFLINE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4.5 12a11 11 0 0 1 15 0"/><path d="M8 15.5a6 6 0 0 1 8 0"/><path d="M12 19h.01"/><path d="m4 4 16 16"/></svg>';
 const UNLOCK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M9 10V7a4 4 0 0 1 7.5-2"/><path d="M12 14v2"/></svg>';
 const BACKSPACE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m10 6-6 6 6 6h8a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2Z"/><path d="m13 10 4 4m0-4-4 4"/></svg>';
 
 const state = {
+  latestStrips: {},
   view: "loading",
   status: null,
   events: [],
@@ -35,6 +30,7 @@ const state = {
   wifiReturnView: null,
   onboardingStep: "wifi",
   editingEvent: null,
+  selectedEventId: null,
   galleryEvent: null,
   gallerySessions: [],
   selectedGallerySession: null,
@@ -49,6 +45,7 @@ const state = {
   qrUrl: null,
   stripUrl: null,
   resultOffline: false,
+  shots: {},
 };
 
 function photoCountdownSeconds(photoIndex) {
@@ -65,7 +62,7 @@ function escapeHtml(value) {
 }
 
 // Pass cancelLabel: null for a message that only needs acknowledging.
-function showConfirm({ title, message, confirmLabel = "Confirm", cancelLabel = "Cancel", danger = false }) {
+function showConfirm({ title, message, items, critical = false, confirmLabel = "Confirm", cancelLabel = "Cancel", danger = false }) {
   return new Promise((resolve) => {
     const frame = document.getElementById("booth-frame");
     const overlay = document.createElement("div");
@@ -80,9 +77,15 @@ function showConfirm({ title, message, confirmLabel = "Confirm", cancelLabel = "
     titleEl.className = "confirm-title";
     titleEl.textContent = title;
 
-    const messageEl = document.createElement("p");
-    messageEl.className = "confirm-message";
-    messageEl.textContent = message;
+    const messageEl = document.createElement(items ? "ul" : "p");
+    messageEl.className = items ? `confirm-list drag-scroll${critical ? " is-critical" : ""}` : "confirm-message";
+    if (items) {
+      messageEl.append(...items.map((text) => {
+        const item = document.createElement("li");
+        item.textContent = text;
+        return item;
+      }));
+    } else messageEl.textContent = message;
 
     const actions = document.createElement("div");
     actions.className = "confirm-actions";
@@ -200,15 +203,18 @@ function resumeLivePreview() {
   document.getElementById("live-preview")?.classList.remove("is-paused");
 }
 
+// The white that a tap or a photo leaves on the screen dies away onto whatever is under it.
+function endFlash() {
+  document.getElementById("flash-overlay")?.classList.remove("is-active", "is-flood");
+}
+
+// The flash stays up until its photo is ready to show (showPhoto), or the photo fails.
 function captureWithFlash(sessionId, photoIndex) {
   pauseLivePreview();
-  const flash = document.getElementById("flash-overlay");
   const capturePromise = api.capture(sessionId, photoIndex);
-  flash?.classList.add("is-active");
-  return capturePromise.finally(() => {
-    flash?.classList.remove("is-active");
-    resumeLivePreview();
-  });
+  document.getElementById("flash-overlay")?.classList.add("is-active");
+  capturePromise.catch(endFlash);
+  return capturePromise.finally(resumeLivePreview);
 }
 
 function formatResultCountdown(seconds) {
@@ -237,32 +243,14 @@ function returnToPartyIdle() {
   renderParty();
 }
 
-function applyTemplateTheme(colors = {}) {
-  const root = document.documentElement;
-  root.style.setProperty("--party-text", colors.idle_text || "#2d2926");
-  root.style.setProperty("--party-sub", colors.idle_subtext || "#7a7268");
-  root.style.setProperty("--party-accent", colors.accent || "#c45c4a");
-}
-
-function clearPartyTheme() {
-  const root = document.documentElement;
-  root.style.removeProperty("--party-text");
-  root.style.removeProperty("--party-sub");
-  root.style.removeProperty("--party-accent");
-}
-
 function teardownCaptureShell() {
-  detachCaptureRing();
-  document.getElementById("booth-frame")?.classList.remove("capture-active");
+  stopCountdown();
+  endFlash();
   document.getElementById("live-preview")?.removeAttribute("src");
-  const flying = document.getElementById("flying-thumb");
-  if (flying) flying.remove();
-  const shell = document.getElementById("capture-shell");
-  if (shell) shell.remove();
 }
 
 function clearTimers() {
-  stopRingCountdown();
+  stopCountdown();
   if (state.resultInterval) clearInterval(state.resultInterval);
   if (state.pollInterval) clearInterval(state.pollInterval);
   state.resultInterval = null;
@@ -272,15 +260,13 @@ function clearTimers() {
 function getActiveTemplate() {
   const event = state.activeEvent;
   if (!event) {
-    return { photo_width: 600, photo_height: 400, strip_width: 600, strip_height: 1800 };
+    return { photo_width: 600, photo_height: 400 };
   }
   return (
     state.activeTemplate ||
     state.templates.find((t) => t.id === event.template_id) || {
       photo_width: 600,
       photo_height: 400,
-      strip_width: 600,
-      strip_height: 1800,
     }
   );
 }
@@ -288,6 +274,7 @@ function getActiveTemplate() {
 async function bootstrap() {
   initOnScreenKeyboard();
   initCornerTap(handleCornerTap);
+  initRail();
   // The kiosk Chromium races the engine service at power-on; a single failed
   // status() would otherwise leave #app blank forever. Show a spinner and retry
   // with backoff until the engine answers (it has Restart=always, so it will).
@@ -321,6 +308,7 @@ async function fetchStatusWithRetry() {
 }
 
 async function loadAdminData() {
+  state.latestStrips = {}; // guests may have taken new ones
   try {
     state.events = await api.listEvents();
     state.templates = await api.listTemplates();
@@ -512,15 +500,68 @@ async function exitParty() {
   state.partyState = "idle";
   state.sessionId = null;
   state.view = "admin";
-  clearPartyTheme();
   await loadAdminData();
   render();
+}
+
+const RAIL_BUTTONS = { admin: "events-btn", templates: "templates-btn", settings: "settings-btn", wifi: "wifi-btn" };
+
+// The rail shows on the menu's four main screens. A guest's way to the Wi-Fi screen gets Back instead.
+function showRail() {
+  const shown = state.view in RAIL_BUTTONS && !state.wifiReturnView;
+  document.getElementById("rail").hidden = !shown;
+  document.getElementById("booth-frame").classList.toggle("has-rail", shown);
+  for (const [view, id] of Object.entries(RAIL_BUTTONS)) {
+    const button = document.getElementById(id);
+    if (view === state.view) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  }
+  const network = state.status?.wifi_ssid;
+  const wifi = document.getElementById("wifi-btn");
+  wifi.classList.toggle("is-offline", !network);
+  wifi.setAttribute("aria-label", network ? `Wi-Fi. Connected to ${network}` : "Wi-Fi. No network connected");
+}
+
+function initRail() {
+  const open = (view) => {
+    state.templateView = "active";
+    state.view = view;
+    render();
+  };
+  document.getElementById("events-btn").onclick = () => open("admin");
+  document.getElementById("settings-btn").onclick = () => open("settings");
+  document.getElementById("wifi-btn").onclick = () => open("wifi");
+  document.getElementById("templates-btn").onclick = async () => {
+    const from = state.view;
+    // A phone can save a template at any time, so the list is read again when it is needed.
+    state.templates = await api.listTemplates().catch(() => state.templates);
+    if (state.view === from) open("templates"); // the operator may have gone on while the list loaded
+  };
+  document.getElementById("shutdown-btn").onclick = async ({ currentTarget: button }) => {
+    const confirmed = await showConfirm({
+      title: "Shut down Piccie?",
+      message: "Piccie will finish pending writes and power off safely. Do not unplug it until the screen is black and the green activity light has stopped.",
+      confirmLabel: "Shut down",
+      danger: true,
+    });
+    if (!confirmed) return;
+    button.disabled = true;
+    try {
+      await api.shutdown();
+      state.view = "shutting-down";
+      render();
+    } catch (error) {
+      button.disabled = false;
+      showConfirm({ title: "Could not shut down", message: error.message, confirmLabel: "OK", cancelLabel: null });
+    }
+  };
 }
 
 function render() {
   closeOnScreenKeyboard();
   clearTimers();
   document.getElementById("booth-frame")?.classList.toggle("party-mode", state.view === "party");
+  showRail();
   switch (state.view) {
     case "admin":
       renderAdminScreen({
@@ -529,7 +570,7 @@ function render() {
         render,
         api,
         escapeHtml,
-        formatDate: isoToDisplay,
+        formatDate: longDate,
         promptText,
         showConfirm,
         defaultTemplateIndex: () => defaultTemplateIndex(state),
@@ -540,7 +581,7 @@ function render() {
       break;
     case "shutting-down":
       app.innerHTML = `
-        <div class="screen centered shutdown-screen">
+        <div class="screen centered">
           <div class="spinner"></div>
           <h1>Shutting down safely</h1>
           <p>Wait until the screen is black and the green activity light has stopped before unplugging Piccie.</p>
@@ -560,7 +601,7 @@ function render() {
       });
       break;
     case "wifi":
-      renderWifiScreen({ app, state, api, escapeHtml, closeOnScreenKeyboard, returnFromWifi });
+      renderWifiScreen({ app, state, api, escapeHtml, closeOnScreenKeyboard, returnFromWifi, showRail });
       break;
     case "settings":
       renderSettingsScreen({ app, state, render, api, escapeHtml, showConfirm });
@@ -606,12 +647,10 @@ function startAdminStatusPolling() {
     const latest = await api.status().catch(() => null);
     // The operator may have opened another screen while this was in flight.
     if (!latest || state.view !== "admin") return;
-    const connectionChanged =
-      latest.wifi_ssid !== state.status?.wifi_ssid ||
-      latest.r2_reachable !== state.status?.r2_reachable ||
-      latest.upload_failed !== state.status?.upload_failed;
+    const changed = ["wifi_ssid", "r2_reachable", "upload_failed", "disk_low", "data_degraded"]
+      .some((key) => latest[key] !== state.status?.[key]);
     state.status = latest;
-    if (connectionChanged) render();
+    if (changed) render();
   }, 5000);
 }
 
@@ -637,7 +676,6 @@ async function enterParty(event, { persist = true } = {}) {
   const template =
     state.templates.find((t) => t.id === event.template_id) ||
     (await api.listTemplates().catch(() => [])).find((t) => t.id === event.template_id);
-  applyTemplateTheme(template?.colors || {});
   state.activeEvent = event;
   state.activeTemplate = template || null;
   state.partyState = "idle";
@@ -657,27 +695,34 @@ function scheduleIdleMotionPause() {
   }, 60000);
 }
 
+// The event's six newest strips hang around the circle, the newest in the biggest place; blank paper until then.
+async function hangRecentStrips() {
+  const places = document.querySelectorAll(".room-prints > div");
+  const sessions = await api.listEventSessions(state.activeEvent.id, places.length).catch(() => []);
+  sessions.forEach((session, index) => {
+    places[index].innerHTML = `<img src="${session.strip_local_url}?thumb=1" alt="" draggable="false" />`;
+  });
+}
+
 function renderParty() {
-  const event = state.activeEvent;
   if (idleMotionTimer) {
     clearTimeout(idleMotionTimer);
     idleMotionTimer = null;
   }
 
   if (state.partyState === "idle") {
-    const tagMeta = [isoToDisplay(event.date), event.line2].filter(Boolean).join(" · ");
     app.innerHTML = `
       <div class="screen party-idle" id="party-tap">
-        <div class="party-center">
-          <div class="tap-ring"><div class="tap-ring-inner"></div></div>
-          <h2>Tap to start</h2>
+        <div class="room">
+          <div class="room-wall"></div>
+          <div class="room-prints">${"<div></div>".repeat(6)}</div>
         </div>
-        <div class="party-tag">
-          <p class="party-tag-name">${escapeHtml(event.line1 || event.name || "")}</p>
-          ${tagMeta ? `<p class="party-tag-meta">${escapeHtml(tagMeta)}</p>` : ""}
-        </div>
+        <div class="tap-ring"><h1>Tap to snap</h1></div>
+        <img class="party-logo" src="/assets/piccie-wordmark.svg" alt="piccie" />
       </div>`;
-    document.getElementById("party-tap").onclick = startSession;
+    const start = document.getElementById("party-tap");
+    setTimeout(() => { start.onclick = startSession; }, 400); // not for the second half of a double tap on "Take another"
+    hangRecentStrips();
     scheduleIdleMotionPause();
     return;
   }
@@ -686,44 +731,48 @@ function renderParty() {
     return;
   }
 
+  // The next two screens keep the boxes themselves, so the photos in them never reload or blink.
+  const boxes = document.getElementById("side-strip");
+
   if (state.partyState === "composing") {
     app.innerHTML = `
-      <div class="screen centered composing-panel">
-        <div class="spinner"></div>
-        <h2>Creating strip</h2>
+      <div class="screen result-screen">
+        <div class="result-layout">
+          <div class="strip-panel hung">${sideStripMarkup()}</div>
+          <div class="qr-panel" role="status"><h1>Nearly ready</h1><div class="qr-wait"></div></div>
+        </div>
       </div>`;
+    if (boxes) document.getElementById("side-strip").replaceWith(boxes);
     return;
   }
 
   if (state.partyState === "result") {
     const showQr = state.qrUrl;
-    const stripSrc = state.stripUrl || "";
-    const tpl = getActiveTemplate();
-    const stripAspect = `${tpl.strip_width || 600} / ${tpl.strip_height || 1800}`;
     app.innerHTML = `
       <div class="screen result-screen">
         <div class="result-layout">
-          <div class="strip-panel" style="aspect-ratio: ${stripAspect}">
-            ${stripSrc ? `<img class="strip-preview" src="${stripSrc}" alt="Your photo strip" />` : `<div class="spinner"></div>`}
+          <div class="strip-panel hung">
+            ${sideStripMarkup()}
+            <img class="strip-preview" src="${state.stripUrl}" alt="Your photo strip" />
           </div>
           <div class="qr-panel">
-            <div class="qr-main">
-              ${showQr
-                ? `<img class="qr-code" src="/api/qr?data=${encodeURIComponent(state.qrUrl)}" alt="QR code to download photos" /><p class="subtitle">Scan to download</p>`
-                : state.resultOffline
-                  ? `<div class="result-offline" role="status">
-                      <span class="result-offline-icon" aria-hidden="true">${WIFI_OFFLINE_ICON}</span>
-                      <h2>Guest download is temporarily unavailable</h2>
-                      <p>Your photo is safe on this booth and will upload automatically when cloud access returns.</p>
-                    </div>`
-                  : `<div class="spinner"></div><p class="subtitle">Uploading</p>`}
-              ${state.resultOffline ? `<button class="result-reconnect" type="button" id="result-reconnect">Try reconnect</button>` : ""}
-              <p id="result-timer" class="result-timer">${formatResultCountdown(state.resultTimer)}</p>
+            ${showQr
+              ? `<h1>Scan to keep it</h1><img class="qr-code" src="/api/qr?data=${encodeURIComponent(state.qrUrl)}" alt="QR code to download photos" />`
+              : state.resultOffline
+                ? `<div class="result-offline" role="status">
+                    <h1>Your strip is saved</h1>
+                    <p>The booth is offline, so there is no code to scan yet. Your strip will upload when it is back online.</p>
+                  </div>
+                  <button class="btn btn-secondary" type="button" id="result-reconnect">Connect to Wi-Fi</button>`
+                : `<h1 role="status">Nearly ready</h1><div class="qr-wait"></div>`}
+            <div class="result-actions">
+              <button class="btn btn-secondary result-new-session" type="button" id="new-session-btn">Take another</button>
+              <p class="result-timer">Starts over in <span id="result-timer">${formatResultCountdown(state.resultTimer)}</span></p>
             </div>
-            <button class="btn btn-large result-new-session" type="button" id="new-session-btn">Take another</button>
           </div>
         </div>
       </div>`;
+    if (boxes) document.getElementById("side-strip").replaceWith(boxes);
     document.getElementById("new-session-btn").onclick = returnToPartyIdle;
     document.getElementById("result-reconnect")?.addEventListener("click", async () => {
       // Guests can reach this button, and after a power cut no operator has unlocked the booth.
@@ -737,48 +786,38 @@ function renderParty() {
   }
 }
 
-function mountCaptureShell(template) {
-  const pw = template.photo_width || 600;
-  const ph = template.photo_height || 400;
-  const aspect = `${pw} / ${ph}`;
+function photoAspect() {
+  const template = getActiveTemplate();
+  return (template.photo_width || 600) / (template.photo_height || 400);
+}
 
+function sideStripMarkup() {
+  const slot = (index) => `<div class="side-slot" data-slot="${index}">${state.shots[index] ? `<img src="${state.shots[index]}" alt="Photo ${index}" />` : ""}</div>`;
+  return `<div class="side-strip" id="side-strip" style="--aspect: ${photoAspect()}">${[1, 2, 3].map(slot).join("")}</div>`;
+}
+
+function mountCaptureShell() {
+  state.shots = {};
   app.innerHTML = `
     <div class="screen capture-shell" id="capture-shell">
-      <div class="capture-layout">
-        <div class="capture-preview-col">
-          <div class="preview-chrome" id="preview-frame">
-            <div class="preview-media" style="aspect-ratio: ${aspect}">
-              <img id="live-preview" class="preview-image" alt="" />
-              <svg class="preview-ring" id="preview-ring" aria-hidden="true">
-                <path class="ring-track" id="ring-track" fill="none" />
-                <path class="ring-progress" id="ring-progress" fill="none" />
-              </svg>
-            </div>
-            <div class="capture-error" id="capture-error" hidden></div>
-          </div>
+      <div class="capture-layout" id="capture-layout" style="--aspect: ${photoAspect()}">
+        <div class="count-line" id="count-line"></div>
+        <div class="preview-media" id="preview-frame">
+          <img id="live-preview" class="preview-image" alt="" />
+          <div class="countdown" id="countdown" role="timer"></div>
+          <div class="capture-error" id="capture-error" hidden></div>
         </div>
-        <div class="capture-strip-col">
-          <div class="side-strip" id="side-strip">
-            <div class="side-slot" data-slot="1" style="aspect-ratio: ${aspect}">
-              <span class="slot-countdown" aria-hidden="true"></span>
-            </div>
-            <div class="side-slot" data-slot="2" style="aspect-ratio: ${aspect}">
-              <span class="slot-countdown" aria-hidden="true"></span>
-            </div>
-            <div class="side-slot" data-slot="3" style="aspect-ratio: ${aspect}">
-              <span class="slot-countdown" aria-hidden="true"></span>
-            </div>
-          </div>
+        <div class="side-column">
+          ${sideStripMarkup()}
+          <div class="photo-dots" id="photo-dots" role="img"></div>
         </div>
       </div>
-    </div>
-    <img class="flying-thumb" id="flying-thumb" hidden alt="" />`;
+    </div>`;
 
   state.partyState = "capturing";
-  document.getElementById("booth-frame")?.classList.add("capture-active");
+  document.getElementById("live-preview").addEventListener("load", endFlash, { once: true }); // it appears out of the light
   startPreviewStream();
-  const frame = document.getElementById("preview-frame");
-  if (frame) attachCaptureRing(frame);
+  setTimeout(endFlash, 1200); // a camera that sends no picture must not leave the screen white
 }
 
 // Retries for as long as the capture screen is up: photos use a separate still
@@ -792,67 +831,30 @@ function startPreviewStream() {
 
 function setActiveSlot(index) {
   document.querySelectorAll(".side-slot").forEach((slot) => {
-    const n = Number(slot.dataset.slot);
-    slot.classList.toggle("is-active", n === index);
-    if (n !== index) {
-      const countdown = slot.querySelector(".slot-countdown");
-      if (countdown) countdown.textContent = "";
-    }
+    slot.classList.toggle("is-active", Number(slot.dataset.slot) === index);
   });
+  // While the countdown runs, a line goes round the picture and the coming photo's dot fills.
+  document.getElementById("capture-layout").style.setProperty("--count", `${photoCountdownSeconds(index)}s`);
+  document.getElementById("count-line").innerHTML = "<i></i>".repeat(4);
+  const dots = document.getElementById("photo-dots");
+  dots.setAttribute("aria-label", `Photo ${index} of 3`);
+  dots.innerHTML = [1, 2, 3].map((n) => `<i class="${n < index ? "is-full" : n === index ? "is-filling" : ""}"></i>`).join("");
 }
 
 function updateSideStrip(index, url) {
+  state.shots[index] = url;
   const slot = document.querySelector(`.side-slot[data-slot="${index}"]`);
   if (!slot) return;
   slot.innerHTML = `<img src="${url}" alt="Photo ${index}" />`;
-  slot.classList.add("is-filled");
   slot.classList.remove("is-active");
 }
 
-async function animateThumbnailToSlot(index, imageUrl) {
-  const frame = document.querySelector(".preview-media") || document.getElementById("preview-frame");
-  const slot = document.querySelector(`.side-slot[data-slot="${index}"]`);
-  const flying = document.getElementById("flying-thumb");
-  if (!frame || !slot || !flying) {
-    updateSideStrip(index, imageUrl);
-    return;
-  }
-
-  // The flying thumb renders over the still-running live preview — no pause needed.
-  const frameRect = frame.getBoundingClientRect();
-  const slotRect = slot.getBoundingClientRect();
-
-  flying.src = imageUrl;
-  flying.hidden = false;
-  flying.style.transition = "none";
-  flying.style.width = `${frameRect.width}px`;
-  flying.style.height = `${frameRect.height}px`;
-  flying.style.left = `${frameRect.left}px`;
-  flying.style.top = `${frameRect.top}px`;
-  flying.style.transform = "translate(0, 0) scale(1)";
-  flying.style.opacity = "1";
-
-  void flying.offsetWidth;
-
-  const scaleX = slotRect.width / frameRect.width;
-  const scaleY = slotRect.height / frameRect.height;
-  const dx = slotRect.left + slotRect.width / 2 - (frameRect.left + frameRect.width / 2);
-  const dy = slotRect.top + slotRect.height / 2 - (frameRect.top + frameRect.height / 2);
-
-  flying.style.transition = "transform 400ms cubic-bezier(0.4, 0, 0.2, 1), opacity 400ms ease";
-  flying.style.transform = `translate(${dx}px, ${dy}px) scale(${scaleX}, ${scaleY})`;
-  flying.style.opacity = "0.88";
-
-  await delay(420);
-
-  flying.hidden = true;
-  flying.style.transition = "";
-  flying.style.transform = "";
-  flying.removeAttribute("src");
-
+// Under the white of the flash the photo goes into its box, so nothing moves across the screen.
+async function showPhoto(index, imageUrl) {
   updateSideStrip(index, imageUrl);
-  slot.classList.add("just-landed");
-  setTimeout(() => slot.classList.remove("just-landed"), 320);
+  const photo = document.querySelector(`.side-slot[data-slot="${index}"] img`);
+  await Promise.race([photo?.decode().catch(() => {}), delay(400)]);
+  endFlash();
 }
 
 async function showCaptureError(message) {
@@ -886,22 +888,32 @@ async function finalizeSession(sessionId) {
   try {
     const session = await api.finalize(sessionId);
     if (left()) return;
-    state.stripUrl = session.strip_local_url
-      ? `${window.location.origin}${session.strip_local_url}?t=${Date.now()}`
-      : null;
+    state.stripUrl = `${window.location.origin}${session.strip_local_url}?t=${Date.now()}`;
     state.qrUrl = session.guest_qr_url || session.r2_strip_url || null;
     state.resultOffline =
       !state.status?.wifi_ssid || state.status?.r2_reachable === false;
     state.partyState = "result";
     state.resultTimer = 120;
     renderParty();
+    document.querySelector(".result-screen")?.classList.add("is-revealed");
     startResultTimer();
     if (!session.r2_strip_url) pollUpload();
   } catch (e) {
     if (left()) return;
     // Keep the session: its three photos are saved and the strip can be built again.
-    app.innerHTML = `<div class="screen centered"><p class="error-text">${escapeHtml(e.message)}</p><button class="btn" id="finalize-retry">Try again</button><button class="btn btn-secondary" id="back-idle">Back to idle</button></div>`;
-    document.getElementById("finalize-retry").onclick = () => finalizeSession(sessionId);
+    app.innerHTML = `
+      <div class="screen result-screen">
+        <div class="result-layout">
+          <div class="strip-panel hung">${sideStripMarkup()}</div>
+          <div class="strip-failed"><p class="error-text">${escapeHtml(e.message)}</p><button class="btn" id="finalize-retry">Try again</button><button class="btn btn-secondary" id="back-idle">Back to start</button></div>
+        </div>
+      </div>`;
+    state.resultTimer = 60; // if this group walks away, their photos must not stay up
+    startResultTimer();
+    document.getElementById("finalize-retry").onclick = () => {
+      clearTimers();
+      finalizeSession(sessionId);
+    };
     document.getElementById("back-idle").onclick = returnToPartyIdle;
   }
 }
@@ -911,11 +923,7 @@ async function runPhotoSequence() {
   // The operator can leave guest mode while a photo is being taken.
   const left = () => state.sessionId !== sessionId;
   setActiveSlot(1);
-  let pendingShot = startRingCountdown(
-    photoCountdownSeconds(1),
-    1,
-    () => captureWithFlash(sessionId, 1),
-  );
+  let pendingShot = startCountdown(photoCountdownSeconds(1), () => captureWithFlash(sessionId, 1));
 
   for (let i = 1; i <= 3; i += 1) {
     while (true) {
@@ -924,14 +932,11 @@ async function runPhotoSequence() {
         await pendingShot;
         if (left()) break;
         const photoUrl = `${api.photoUrl(sessionId, i)}?filtered=true&t=${Date.now()}`;
-        await animateThumbnailToSlot(i, photoUrl);
+        await showPhoto(i, photoUrl);
+        if (left()) break;
         if (i < 3) {
           setActiveSlot(i + 1);
-          pendingShot = startRingCountdown(
-            photoCountdownSeconds(i + 1),
-            i + 1,
-            () => captureWithFlash(sessionId, i + 1),
-          );
+          pendingShot = startCountdown(photoCountdownSeconds(i + 1), () => captureWithFlash(sessionId, i + 1));
         }
         break;
       } catch (e) {
@@ -940,11 +945,7 @@ async function runPhotoSequence() {
         // An <img> gives no error when a stream that was playing drops, so always reopen it.
         startPreviewStream();
         setActiveSlot(i);
-        pendingShot = startRingCountdown(
-          photoCountdownSeconds(i),
-          i,
-          () => captureWithFlash(sessionId, i),
-        );
+        pendingShot = startCountdown(photoCountdownSeconds(i), () => captureWithFlash(sessionId, i));
       }
     }
   }
@@ -953,22 +954,24 @@ async function runPhotoSequence() {
 
 async function startSession() {
   // Re-entrancy guard: a double-tap on the touchscreen would otherwise create
-  // two sessions and run two capture loops fighting over the singleton ring.
+  // two sessions and run two capture loops fighting over the one countdown.
   // Flip state synchronously (before the first await) so the second tap bails.
   if (state.partyState !== "idle") return;
   state.partyState = "starting";
+  // The light fills the screen while the session is made; the live picture then appears out of it.
+  document.getElementById("party-tap").classList.add("is-rising");
+  document.getElementById("flash-overlay").classList.add("is-flood");
   try {
-    const template = getActiveTemplate();
-    const session = await api.startSession(state.activeEvent.id);
+    const [session] = await Promise.all([api.startSession(state.activeEvent.id), delay(330)]);
     if (state.partyState === "idle") return; // the operator left meanwhile
     state.sessionId = session.id;
-    mountCaptureShell(template);
+    mountCaptureShell();
     await runPhotoSequence();
   } catch (e) {
     if (state.partyState === "idle") return;
     teardownCaptureShell();
     state.partyState = "idle";
-    app.innerHTML = `<div class="screen centered"><p class="error-text">${escapeHtml(e.message)}</p><button class="btn" id="retry">Retry</button></div>`;
+    app.innerHTML = `<div class="screen centered"><p class="error-text">${escapeHtml(e.message)}</p><button class="btn" id="retry">Try again</button></div>`;
     document.getElementById("retry").onclick = () => {
       state.partyState = "idle";
       render();
@@ -998,9 +1001,6 @@ function pollUpload() {
       failures = 0;
       if (session.r2_strip_url) {
         state.qrUrl = session.guest_qr_url || session.r2_strip_url;
-        if (!state.stripUrl && session.strip_local_url) {
-          state.stripUrl = `${window.location.origin}${session.strip_local_url}?t=${Date.now()}`;
-        }
         stop();
         renderParty();
         return;

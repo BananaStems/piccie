@@ -148,7 +148,7 @@ function selected() { return state.layers.find((layer) => layer.id === selectedI
 function fontName(fontId) {
   if (fontId === "sans") return "Verdana"; // The booth prints DejaVu Sans, its close relative.
   if (fontId === "serif") return "Georgia";
-  return state.fonts.find((font) => font.id === fontId)?.name || "Outfit";
+  return state.fonts.find((font) => font.id === fontId)?.name || "Schibsted Grotesk";
 }
 function googleFontsHref(fonts) {
   const families = fonts.filter((font) => font.file)
@@ -418,7 +418,7 @@ function renderChrome() {
   renderFaintNote();
   nameDisplay.textContent = templateName || "Untitled";
   nameDisplay.classList.toggle("is-placeholder", !templateName);
-  canvasHint.textContent = selected() ? "Drag to move or resize" : "Tap an item to edit";
+  canvasHint.textContent = selected() ? "Drag or resize" : "Tap an item to edit";
   undoButton.disabled = historyIndex <= 0;
   redoButton.disabled = historyIndex >= historyStates.length - 1;
   const unchanged = savedKey === saveKey();
@@ -459,6 +459,8 @@ function bindDragging() {
   layerRoot.querySelectorAll(".studio-layer").forEach((element) => {
     // Keyboard activation (detail 0) selects; pointers go through the handlers below.
     element.onclick = (event) => { if (event.detail === 0) selectLayer(element.dataset.layer); };
+    // The tap's click would land on the panel that has just opened under the finger.
+    element.ontouchend = (event) => event.preventDefault();
     element.onpointerdown = (event) => {
       // Dragging moves the selected item even where something lies on top of it; a tap picks the top one.
       const box = selection.getBoundingClientRect();
@@ -669,7 +671,7 @@ function renderTextSheet() {
   sheetContent.innerHTML = `<p class="sheet-note">These fill in from each event's details when guests print their strip.</p>
     <div class="option-list">${TEXT_FIELDS.map((field) => {
       const onStrip = state.layers.some((layer) => layer.type === "text" && layer.source === field.source);
-      return `<button class="option-row" type="button" data-add="${field.source}"><span><strong>${field.name}</strong><small>${field.detail}</small></span><span class="chip${onStrip ? "" : " is-add"}">${onStrip ? "Edit" : "Add"}</span></button>`;
+      return `<button class="option-row" type="button" data-add="${field.source}"><span><strong>${field.name}</strong><small>${field.detail}</small></span><span class="row-action">${onStrip ? "Edit" : `${icon("plus")}Add`}</span></button>`;
     }).join("")}</div>`;
   sheetContent.querySelectorAll("[data-add]").forEach((button) => { button.onclick = () => addText(button.dataset.add); });
 }
@@ -695,7 +697,7 @@ function renderDesignSheet() {
     <div class="sheet-divider"></div>
     ${confirmingReset
       ? `<div class="reset-confirm"><p>Start again from a blank footer? This clears the design on this phone. Templates already saved to the booth stay there.</p>
-          <div class="action-row"><button class="action-button" type="button" id="reset-cancel">Keep this design</button><button class="action-button is-primary" type="button" id="reset-confirm">Start new</button></div></div>`
+          <div class="action-row"><button class="action-button" type="button" id="reset-cancel">Keep this design</button><button class="action-button is-destructive" type="button" id="reset-confirm">Start new</button></div></div>`
       : `<div class="action-row">${templateId ? '<button class="action-button" type="button" id="save-copy">Save as a copy</button>' : ""}<button class="action-button" type="button" id="reset-template">Start a new template</button></div>`}`;
   footer.bind(sheetContent);
   const copyButton = document.getElementById("save-copy");
@@ -787,7 +789,10 @@ function renderEditSheet() {
   });
   sheetContent.querySelectorAll("[data-slider]").forEach((input) => {
     const label = sheetContent.querySelector(`[data-value-for="${input.dataset.slider}"]`);
+    const showFill = () => input.style.setProperty("--fill", `${100 * (input.value - input.min) / (input.max - input.min) || 0}%`);
+    showFill();
     input.oninput = () => {
+      showFill();
       const prop = input.dataset.slider;
       resizeFromSlider(layer, prop, Number(input.value));
       label.textContent = prop === "radius" ? `${input.value} %` : `${Math.round(prop === "image_w" ? layer.w : layer[prop])} px`;
@@ -1154,6 +1159,7 @@ async function start() {
     if (!response.ok) throw new Error(data.detail);
     state.fonts = data.fonts;
     let draft = readDraft();
+    let newer = false;
     if (templateId) {
       const opened = await fetch(`/api/studio/templates/${templateId}`, { headers: { "X-Studio-Token": token } });
       if (opened.status === 404) {
@@ -1168,7 +1174,8 @@ async function start() {
         openDesign(saved.name, saved);
         setTemplate(templateId, saved.created_at, saveKey());
         // Changes made to an older version would undo what was saved since.
-        if (draft?.savedAt !== savedAt && !draft?.unanswered) draft = null;
+        newer = Boolean(draft) && draft.savedAt !== savedAt;
+        if (newer && !draft.unanswered) draft = null;
       }
     }
     if (draft) openDesign(draft.name, draft.design);
@@ -1179,7 +1186,11 @@ async function start() {
     if (deletedOnBooth) {
       showStatus(DELETED, "error");
     } else if (templateId) {
-      showStatus(`${draft ? "Your unsaved changes are back. " : ""}When you save, every event that uses this template gets the new design.`);
+      showStatus(newer
+        ? (draft
+          ? "Your unsaved changes are back. The booth may have a newer design, and saving replaces it."
+          : "This template was saved again since, so the unsaved changes on this phone were left out.")
+        : `${draft ? "Your unsaved changes are back. " : ""}When you save, every event that uses this template gets the new design.`);
     } else if (draft) {
       showStatus("Your draft is back where you left it.", "success");
     }
@@ -1188,5 +1199,7 @@ async function start() {
   }
 }
 
+// iPhones show a button's pressed look only on pages that listen for touches.
+document.addEventListener("touchstart", () => {}, { passive: true });
 new ResizeObserver(() => fitStrip()).observe(stage);
 start();

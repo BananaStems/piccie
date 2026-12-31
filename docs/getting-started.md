@@ -75,7 +75,7 @@ once setup finishes or the booth restarts.
 
 ## 5. Take a test strip
 
-1. Select **Create a new event**, name it "Test" and select **Create**. Pick
+1. Select **New event**, name it "Test" and select **Create**. Pick
    today's date and an end time later today, then select **Create** again.
 2. Select **Launch**, tap the screen, and take a strip.
 3. Turn Wi-Fi off on your phone and scan the QR code using mobile data. The
@@ -94,7 +94,7 @@ supply or a flaky card while there's still time to fix them.
 To replace the cloud keys, add or remove the custom domain, or change the SSH
 key:
 
-1. On the booth, open **Settings → Operator access**.
+1. On the booth, open **Settings → Access**.
 2. Select **Open on phone or computer** and scan the code.
 3. Make the change on your phone. The link stops working when you close the
    code on the booth.

@@ -15,12 +15,11 @@ gallery and its own share link.
 
 ## 1. Create the event
 
-1. On the main menu, select **Create a new event**, type a name and select
-   **Create**.
+1. On the main menu, select **New event**, type a name and select **Create**.
 2. Fill in what prints on the strip:
    - **Heading** and **Subheading**, for example "Sarah & James" and "Our
      wedding".
-   - **Event date**, and turn on **Date on strip** if you want it printed.
+   - **Event date**, and how it is written under **Date on strip**.
 3. Set **Event ends**. The booth keeps taking photos until 24 hours after this
    time. To stop sooner, [leave guest mode](#4-get-back-to-the-menu) yourself.
 4. Choose a **Template**. To make your own, see [Templates](templates.md).
@@ -28,22 +27,25 @@ gallery and its own share link.
 
 ## 2. Choose the look
 
-Open **Settings** on the main menu. Under **Photo**, pick a look (Clean, Soft,
+Open **Settings** on the main menu. Under **Picture**, pick a look (Clean, Soft,
 Warm, Mono or Bold) and set its strength. The live preview shows the result.
-**Camera** and **Focus** fine-tune exposure, white balance and focus if the
-light is tricky.
+**Light**, **White balance** and the focus controls help if the light is tricky.
 
 ## 3. Launch
 
-Select **Launch** on the event. The booth shows "Tap to start" and is ready for
-guests.
+Pick the event in the list. The line below the list should say "Online on" and
+the name of your Wi-Fi. If it shows a number of warnings instead, tap it to read
+them. Then select **Launch**. The booth shows "Tap to snap" and is ready for
+guests. The event's six newest strips hang behind the circle, with blank paper
+in the empty places until there are six.
 
 What guests do:
 
 1. Tap the screen.
-2. Smile for three photos. A ring counts down before each one.
-3. Scan the QR code to download the strip to their phone, or tap to start
-   again.
+2. Smile for three photos. A number in the bottom corner of the picture counts
+   down before each one: 8 seconds for the first, 5 for the others.
+3. Scan the QR code to download the strip to their phone, or select **Take
+   another**. The booth starts over by itself after two minutes.
 
 If the Wi-Fi drops, guests see that their photo is safe, but get no QR code.
 Their strips upload by themselves when the connection returns. Send those guests
@@ -68,12 +70,12 @@ link working.
 ## 6. Tidy up
 
 - **Delete a strip:** open it in the gallery and select **Delete strip**.
-- **Clear photos:** in the event's settings, **Clear photos** removes every
+- **Clear photos:** select **Edit** on the event. **Clear photos** removes every
   strip but keeps the event.
 - **Delete the event:** removes the event and its photos from the booth and
   from your cloud storage.
 
-To reuse an event after its end time, edit **Event ends** and launch it again.
+To reuse an event after its end time, change **Event ends** and launch it again.
 
 ## 7. Shut down safely
 

@@ -1,47 +1,61 @@
 ---
 name: piccie
-description: Make the booth & the memories. A warm-paper, terracotta, matte-object world shared by the booth kiosk, phone setup, template studio and guest strip page.
+description: Make the booth & the memories. Charcoal walls after hours, with light only on the photo strips and on the one thing to tap.
 colors:
-  terracotta: "#c45c4a"
-  terracotta-deep: "#a8473a"
-  wordmark-red: "#8f201c"
-  paper: "#f2ebe3"
-  paper-raised: "#faf6f0"
-  ink: "#2d2926"
-  muted: "#6b635b"
-  error: "#a43e32"
-  print-white: "#ffffff"
+  lit: "#ffffff"
+  on-lit: "#222326"
+  wall: "#222326"
+  panel: "#2b2c30"
+  control: "#393b40"
+  pressed: "#484a50"
+  line: "#3d3f44"
+  label: "#f5f5f2"
+  second: "#d0d2d2"
+  muted: "#b1b3b5"
+  good: "#76c793"
+  warn: "#efbd63"
+  bad: "#f4948a"
+  bad-fill: "#c4453a"
 typography:
   display:
-    fontFamily: "Outfit, system-ui, sans-serif"
-    fontSize: "2.25rem"
+    fontFamily: "Schibsted Grotesk, system-ui, sans-serif"
+    fontSize: "40px"
     fontWeight: 600
-    lineHeight: 1.15
-    letterSpacing: "-0.03em"
+    lineHeight: 1.05
+    letterSpacing: "-0.02em"
   headline:
-    fontFamily: "Outfit, system-ui, sans-serif"
-    fontSize: "1.5rem"
+    fontFamily: "Schibsted Grotesk, system-ui, sans-serif"
+    fontSize: "28px"
     fontWeight: 600
-    lineHeight: 1.15
+    lineHeight: 1.12
     letterSpacing: "-0.02em"
   title:
-    fontFamily: "Outfit, system-ui, sans-serif"
-    fontSize: "1.25rem"
+    fontFamily: "Schibsted Grotesk, system-ui, sans-serif"
+    fontSize: "22px"
     fontWeight: 600
-    lineHeight: 1.15
+    lineHeight: 1.12
     letterSpacing: "-0.02em"
   body:
-    fontFamily: "Outfit, system-ui, sans-serif"
-    fontSize: "1rem"
+    fontFamily: "Schibsted Grotesk, system-ui, sans-serif"
+    fontSize: "17px"
     fontWeight: 400
     lineHeight: 1.4
-    letterSpacing: "-0.01em"
   label:
-    fontFamily: "Outfit, system-ui, sans-serif"
-    fontSize: "0.875rem"
+    fontFamily: "Schibsted Grotesk, system-ui, sans-serif"
+    fontSize: "17px"
+    fontWeight: 600
+    lineHeight: 1.1
+  start:
+    fontFamily: "Schibsted Grotesk, system-ui, sans-serif"
+    fontSize: "30px"
     fontWeight: 600
     lineHeight: 1
-    letterSpacing: "-0.01em"
+    letterSpacing: "-0.02em"
+  countdown:
+    fontFamily: "Schibsted Grotesk, system-ui, sans-serif"
+    fontSize: "60px"
+    fontWeight: 700
+    lineHeight: "92px"
   guest-body:
     fontFamily: "system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif"
     fontSize: "16px"
@@ -49,202 +63,294 @@ typography:
     lineHeight: 1.35
   guest-button:
     fontFamily: "system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif"
-    fontSize: "19px"
-    fontWeight: 700
+    fontSize: "18px"
+    fontWeight: 500
     lineHeight: 1
 rounded:
-  sm: "10px"
-  md: "16px"
-  lg: "20px"
-  pill: "999px"
+  control: "6px"
+  panel: "8px"
+  round: "50%"
 spacing:
-  "1": "4px"
-  "2": "8px"
-  "3": "12px"
-  "4": "16px"
-  "5": "20px"
-  "6": "24px"
-  "8": "32px"
+  gap-tight: "10px"
+  gap: "14px"
+  pad: "32px"
+  rail: "104px"
 components:
   button-primary:
-    backgroundColor: "{colors.terracotta}"
-    textColor: "{colors.print-white}"
+    backgroundColor: "{colors.lit}"
+    textColor: "{colors.on-lit}"
     typography: "{typography.label}"
-    rounded: "{rounded.sm}"
-    padding: "0 16px"
-    height: "52px"
-  button-secondary:
-    backgroundColor: "rgba(45, 38, 32, 0.06)"
-    textColor: "{colors.ink}"
-    typography: "{typography.label}"
-    rounded: "{rounded.sm}"
-    padding: "0 16px"
-    height: "52px"
-  input:
-    backgroundColor: "{colors.paper-raised}"
-    textColor: "{colors.ink}"
-    typography: "{typography.body}"
-    rounded: "{rounded.sm}"
-    padding: "0 16px"
-    height: "52px"
-  card:
-    backgroundColor: "{colors.paper-raised}"
-    textColor: "{colors.ink}"
-    rounded: "{rounded.md}"
-    padding: "20px 24px 24px"
-  guest-save:
-    backgroundColor: "{colors.terracotta}"
-    textColor: "{colors.print-white}"
-    typography: "{typography.guest-button}"
-    rounded: "{rounded.md}"
-    padding: "0 26px"
+    rounded: "{rounded.control}"
+    padding: "0 22px"
     height: "56px"
-  guest-save-active:
-    backgroundColor: "{colors.terracotta-deep}"
-    textColor: "{colors.print-white}"
-  guest-print:
-    backgroundColor: "{colors.print-white}"
-    width: "min(calc((100svh - 20px - safe-top - actions) / 3), 100%)"
+  button-secondary:
+    backgroundColor: "{colors.control}"
+    textColor: "{colors.label}"
+    typography: "{typography.label}"
+    rounded: "{rounded.control}"
+    padding: "0 22px"
+    height: "56px"
+  button-secondary-active:
+    backgroundColor: "{colors.pressed}"
+    textColor: "{colors.label}"
+  button-quiet:
+    textColor: "{colors.second}"
+    typography: "{typography.label}"
+    rounded: "{rounded.control}"
+    padding: "0 14px"
+    height: "56px"
+  button-danger:
+    backgroundColor: "{colors.bad-fill}"
+    textColor: "{colors.lit}"
+    typography: "{typography.label}"
+    rounded: "{rounded.control}"
+    padding: "0 22px"
+    height: "56px"
+  input:
+    backgroundColor: "{colors.control}"
+    textColor: "{colors.label}"
+    typography: "{typography.body}"
+    rounded: "{rounded.control}"
+    padding: "0 16px"
+    height: "56px"
+  rail-item-current:
+    backgroundColor: "{colors.control}"
+    textColor: "{colors.label}"
+    rounded: "{rounded.panel}"
+    width: "84px"
+    height: "78px"
+  event-row-selected:
+    backgroundColor: "{colors.panel}"
+    textColor: "{colors.label}"
+    rounded: "{rounded.panel}"
+    padding: "10px 14px"
+  warnings-box:
+    backgroundColor: "{colors.control}"
+    textColor: "{colors.label}"
+    rounded: "{rounded.control}"
+    padding: "0 18px"
+    height: "60px"
+  dialog:
+    backgroundColor: "{colors.panel}"
+    textColor: "{colors.label}"
+    rounded: "{rounded.panel}"
+    padding: "26px 28px 28px"
+    width: "460px"
+  start-circle:
+    backgroundColor: "{colors.lit}"
+    textColor: "{colors.on-lit}"
+    typography: "{typography.start}"
+    rounded: "{rounded.round}"
+    padding: "13px"
+    size: "236px"
+  guest-save:
+    backgroundColor: "{colors.lit}"
+    textColor: "{colors.on-lit}"
+    typography: "{typography.guest-button}"
+    rounded: "{rounded.control}"
+    padding: "0 12px"
+    width: "min(342px, 100%)"
+    height: "60px"
 ---
 
 # Design System: piccie
 
 ## Overview
 
-**Creative North Star: "The Well-Made Booth"**
+**Creative North Star: "After Hours"**
 
-piccie is a physical object first: a round, matte, warm-white booth with a soft light ring, and every screen inherits that object's materials. Grounds are warm paper, ink is a dark warm brown rather than black, the single action colour is terracotta, and the photo strip is the one pure-white thing on screen. Surfaces are matte and lightly grained, never glossy; depth comes from soft, warm-tinted shadows and, on the guest page, from modelled machine parts (an embossed wordmark, a recessed slot, a lip).
+A gallery after closing time. The walls are charcoal. Light falls on the photo strips and on the one thing you should tap. Everything else stays quiet: flat dark controls, plain words, no decoration. The booth itself is black, so the screens belong to it.
 
-Density is calm and touch-first. The booth kiosk runs on a 7" 1024×600 panel with a 19px root, 52px controls and generous page padding; the phone setup page and template studio use the same palette and Outfit face at phone scale; the guest strip page is a single full-screen print with one floating action. Type is Outfit throughout, with tight negative tracking on headings, except on the guest page, where the strict inline-only CSP forbids any font file and the system UI stack stands in.
+The booth screen is a fixed 1024x600 frame, touch only, on a Raspberry Pi 4. The menu is dense enough to run an event and has controls at least 56px high. The guest screens are read from a metre away, so they show one thing at a time. The phone setup page and the template designer use the same colours and typeface. The guest page and the event gallery use the same colours with system type, because their security policy allows no font file.
 
-The guest page is the surface where the world is most literal: the end of a piccie printer hangs across the top of the screen and the strip develops out of its slot. Its parts (printer body, emboss, slot, lip, develop haze) are surface components, documented below, not global decoration for other screens.
+The start and result screens show a real-looking lit wall. It is made of flat pictures, not live 3D.
 
 **Key Characteristics:**
-- Warm paper grounds, dark warm ink, one terracotta action colour.
-- The photo strip sits on pure white and is the brightest object on screen.
-- Matte, lightly grained surfaces; shadows always tinted warm brown.
-- Outfit at semibold with negative tracking; system UI only where CSP forbids fonts.
-- Lowercase "piccie" wordmark in deep wordmark red, used as an identity mark, never as a UI fill.
+- Charcoal ground, with panels and controls one and two steps lighter.
+- One white action per screen, with dark lettering.
+- Strips are bare prints in a soft pool of light, with a drop shadow.
+- Green, amber and red only tell state.
+- Schibsted Grotesk in sentence case, with small 6px and 8px corners.
 
 ## Colors
 
-A warm, low-chroma paper palette carrying a single saturated terracotta voice and a deeper brand red reserved for the wordmark.
+Neutral charcoals in small steps, one white, and three state colours.
 
 ### Primary
-- **Terracotta** (#c45c4a): the action colour. Fills the booth's primary buttons and on-screen keyboard Done key, the guest page's Save button, studio shape defaults, and the selection/focus tint (`rgba(196,92,74,.14)` dim fill, `.55` focus border) on booth inputs.
-- **Deep Terracotta** (#a8473a): the pressed state of the guest Save button and the setup page's accent-at-text-size colour (5.8:1 on white). Use it wherever terracotta must be read as small text or must darken on press.
+- **Lit White** (#ffffff): the action to take now (Launch, Save, the start circle). It is also the paper of a strip and of a QR code, and small marks that must be seen: focus ring, slider knob, a switch that is on, the countdown line, a filled dot.
+- **Dark Lettering** (#222326): text on white. It is the wall colour.
 
-### Secondary
-- **Wordmark Red** (#8f201c): the lowercase piccie wordmark (`web/assets/piccie-wordmark.svg`). On the guest page it appears only as the tint of the Save button's ambient glow (`rgba(143,32,28,.5)`), tying the action back to the brand.
+### Tertiary
+- **Good** (#76c793): online, connected, saved.
+- **Warning** (#efbd63): the warning icon and the dot on Wi-Fi when offline.
+- **Bad** (#f4948a): error text and quiet delete buttons.
+- **Bad Fill** (#c4453a): the storage fault box and the button that confirms a delete, both with white text.
 
 ### Neutral
-- **Booth Paper** (#f2ebe3): the page ground everywhere: kiosk screens, setup page body, guest page ground and `theme-color`.
-- **Raised Paper** (#faf6f0): cards, inputs and setup cards sitting one step above the ground.
-- **Warm Ink** (#2d2926): all primary text, focus outlines on the guest page, the setup step-number disc. Its RGB family (`45,38,32` / `45,41,38`) also tints every border and shadow.
-- **Warm Muted** (#6b635b): secondary text and placeholders on every surface. It holds 4.7:1 or better on every paper, field and panel colour.
-- **Error** (#a43e32): error text and the studio's error status fill. 5:1 or better on every paper colour; white text on it reads at 6.3:1.
-- **Print White** (#ffffff): the strip's paper and text on terracotta. Nothing else on a paper ground is pure white.
+- **Wall** (#222326): the ground of every screen and the browser bar colour.
+- **Panel** (#2b2c30): the rail, dialogs, sheets, the keyboard and the selected row.
+- **Control** (#393b40): secondary buttons, fields, keys and empty photo boxes.
+- **Pressed** (#484a50): a control under the finger, and slider tracks.
+- **Line** (#3d3f44): 1px lines between rows and sections.
+- **Label** (#f5f5f2): main text and the wordmark.
+- **Second** (#d0d2d2): supporting text, and the chosen item in a row of choices.
+- **Muted** (#b1b3b5): counts, dates, placeholders and inactive tabs.
 
-Borders are ink at low alpha (`rgba(45,38,32,.12)`), and neutral hover/secondary fills are ink at 6-10% alpha, so the palette stays one hue family.
+The same values are written out separately in the booth, setup, designer, guest page and event gallery styles. Change a colour in all five places.
 
 ### Named Rules
-**The One Voice Rule.** Terracotta is the only saturated colour on a screen, and it marks the action. A screen has one filled terracotta action; everything else is ink or paper.
+**The Charcoal Rule.** The ground is #222326. It is never near-black, and it never takes the colour of the event's strip.
 
-**The Warm Ink Rule.** No neutral greys and no black shadows. Text, borders and shadows are all warm brown (`45,38,32`-family) at varying alpha. The guest printer's slot is the one native exception: it is a hole, and it goes near-black (#030202 to #2b2424).
+**The One White Action Rule.** A screen has at most one white button. All other buttons are charcoal or plain text. On the result screen the white QR code is the action, so "Take another" is dark.
 
-**The Brightest Object Rule.** The photo strip is printed on pure white (#ffffff) and is the brightest object on screen. Grounds stay paper; never place the strip on a white page.
+**The State Colour Rule.** Green, amber and red say how something is. Never use them for decoration, branding or a normal button.
 
 ## Typography
 
-**Display Font:** Outfit (self-hosted variable 400-700, with system-ui, sans-serif)
-**Body Font:** Outfit (with system-ui, sans-serif)
-**Guest page:** system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif
+**Display Font:** Schibsted Grotesk (self-hosted, 400 to 900, with system-ui, sans-serif)
+**Body Font:** Schibsted Grotesk (with system-ui, sans-serif)
+**Guest page and event gallery:** system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif
 
-**Character:** Outfit is a round geometric sans that echoes the booth's round body; set semibold and tightly tracked it reads friendly but precise, a product label rather than a party flyer.
+**Character:** A plain, sturdy newspaper sans. It stays readable from a distance and does not compete with the photos. The font file is `web/fonts/schibsted-grotesk.ttf`, under the SIL Open Font License (`web/fonts/OFL.txt`).
 
 ### Hierarchy
-- **Display** (600, 2.25rem, 1.15, -0.03em): booth screen titles. On the 19px kiosk root this is about 43px. The setup page scales its h1 fluidly (`clamp(2rem, 8vw, 3rem)`, -0.04em).
-- **Headline** (600, 1.5rem, 1.15, -0.02em): section headings and party-mode prompts.
-- **Title** (600, 1.25rem, 1.15, -0.02em): card and step headings (setup step titles, studio sheet headers).
-- **Body** (400, 1rem, 1.4, -0.01em): running text and inputs; subtitles cap at 36ch and use Warm Muted.
-- **Label** (600, 0.875rem, line-height 1, -0.01em): button labels, the most-used size in the booth CSS.
-- **Guest body** (400, 16px, 1.35): guest status line and the iOS save note (0.86-0.95rem, muted).
-- **Guest button** (700, 19px, 1): the single Save to Photos label.
+- **Display** (600, 40px, 1.05): the chosen event's name and first setup. Names over 24 characters drop to 28px. The result heading "Scan to keep it" is 46px.
+- **Headline** (600, 28px, 1.12): screen titles.
+- **Title** (600, 22px, 1.12): section titles.
+- **Body** (400, 17px, 1.4): running text and fields. Notes go down to 15px on the booth.
+- **Label** (600, 17px, 1.1): buttons. Launch is 25px.
+- **Start** (600, 30px, 1): "Tap to snap", always on one line.
+- **Countdown** (700, 60px): the number on the live picture.
+- **Guest body** (400, 16px, 1.35) and **Guest button** (500, 18px, 1): phone pages for guests.
+
+The setup page scales its main heading from 1.75rem to 2.375rem and keeps text within 65 characters a line. Its fields are 16px, so phones do not zoom in.
 
 ### Named Rules
-**The Tight Tracking Rule.** Outfit is always tracked negative: -0.01em for body and labels, -0.02em for titles and headlines, -0.03em to -0.04em for display.
+**The Sentence Case Rule.** Interface text is in sentence case. No capitals for effect, and no small label above a heading.
 
-**The Inline-Only Rule.** The guest page's CSP is `default-src 'none'` with inline style only, so it loads no font file and uses the system UI stack. This is a hard constraint of the delivery format, not a lapse; every other surface uses self-hosted Outfit and never a font CDN (a CDN link stalled first paint at no-signal venues).
+**The Own Font Rule.** Serve the font from the booth, never from a font CDN. A slow venue connection once held up the first paint. Guest pages load no font at all.
 
 ## Layout
 
-The booth kiosk is a full-viewport flex column per screen with 32px horizontal and 24px vertical page padding, a 20px content gap and 12px control gap, on the 4px-based spacing scale (4, 8, 12, 16, 20, 24, 32). Admin content caps at 660px. Text sizes are rem off a 19px root so the whole UI scales for the 7" panel.
+The booth is one 1024x600 frame that scales to fit its panel. Side padding is 32px. The menu has a 104px rail on the left and a 104px title row on every screen except Events. Common gaps are 10px and 14px.
 
-The phone setup page is a single centred column (max 720px, 20px/16px padding) of stacked cards, widening its forms at 620px. The template studio is a dark-bench workspace with a 360px side sheet that becomes a bottom sheet under 760px.
+**Events** has three columns: the strip (172px), the event's name and actions, and the list (356px). Only the picked event shows a strip. The list has names, dates and counts.
 
-The guest page is a fixed full-screen stage: the print is centred and sized by height (width = available height / 3, honouring `svh` and safe-area insets), with a 126px action zone pinned to the bottom. During the print a 142px printer band spans the top at up to 520px wide.
+**Start** puts the circle's centre at exactly 512,300. The wall and six strips fill the screen behind it. The wordmark is at the bottom left.
+
+**Capture** puts the live picture on the left, up to 810x540, and three boxes with three dots on the right.
+
+**Result** hangs the strip (184x552) on the left, with the heading, a 300px code and "Take another" on the right.
+
+The setup page is one column up to 680px wide. Forms get two columns from 620px, and the instructions stand beside the fields from 940px. The designer has a side panel up to 360px wide. On phones (500px, or 760px in portrait) the panel moves between the strip and the tool bar, at most 43% of the height, so the item being edited stays in view.
+
+The guest page gives the strip all the height above the Save button. On a phone held sideways the button stands beside the strip. The event gallery is a grid of strips up to 1120px wide.
 
 ## Elevation & Depth
 
-Depth is soft and ambient, always warm-tinted, and mostly tonal: paper → raised paper → white print. Shadows are large, low-opacity and diffuse on containers; the guest page adds modelled, lit-from-above depth on its machine parts.
+Controls are flat. Depth in the interface comes from lighter charcoals. Shadows belong to paper on the wall and to things that float above a screen.
 
 ### Shadow Vocabulary
-- **Ambient card** (`box-shadow: 0 12px 32px rgba(45,38,32,.1)`): booth overlays and raised panels (the `--shadow` token).
-- **Setup card** (`box-shadow: 0 16px 42px rgba(45,38,32,.08)`): phone setup cards.
-- **Focus halo** (`box-shadow: 0 0 0 3px rgba(196,92,74,.14)`): booth input focus.
-- **Hanging print** (`filter: drop-shadow(0 1px 1px rgba(45,41,38,.16)) drop-shadow(0 14px 20px rgba(45,41,38,.2))`): the guest strip, as paper hanging in light.
-- **Floating save** (`box-shadow: inset 0 1px 0 rgba(255,255,255,.22), 0 2px 4px rgba(45,41,38,.16), 0 14px 26px -10px rgba(143,32,28,.5)`): the guest Save button.
+- **Hung strip** (`box-shadow: 0 2px 4px rgba(0,0,0,.45), 0 20px 34px rgba(0,0,0,.5)`): strips and the QR code on the booth. The designer and event gallery use the same recipe slightly larger (`0 22px 40px`).
+- **Guest strip** (`filter: drop-shadow(0 2px 2px rgba(0,0,0,.45)) drop-shadow(0 22px 20px rgba(0,0,0,.5))`): the strip on a guest's phone.
+- **Dialog** (`box-shadow: 0 24px 60px rgba(0,0,0,.5)`): booth dialogs, over a dark cover.
+- **Pool of light** (`radial-gradient(closest-side, rgba(255,247,235,.2), rgba(255,247,235,.07) 55%, transparent)`): behind a strip. It is the only warm tint in the system.
 
 ### Named Rules
-**The Matte Grain Rule.** Matte surfaces carry fractal-noise grain (`feTurbulence` baseFrequency .85): the booth overlays it at 14% opacity across the kiosk, and the guest printer body multiplies it at 45%. Grain is texture on a material, never a pattern.
+**The Lit Paper Rule.** A featured strip gets light behind it, from the wall picture or the pool of light, and a drop shadow under it. Buttons and panels get neither.
+
+**The Flat Room Rule.** The room is three 1024x600 pictures: `room-wall.jpg` (wall and shadows), `room-front.png` (clips and the shade on each strip) and `room-strip.jpg` (wall for the result screen and, fainter, for Events). They were rendered once in Blender from a 3D scene. The strip positions, sizes and angles in `web/css/app.css` match that render. Do not move a strip or change a picture without rendering the room again. Nothing is 3D at run time.
+
+**Picture provenance:** all `web/assets/room-*` files are our own renders, made for this project in Blender 5.2. They contain no stock and no AI imagery.
 
 ## Shapes
 
-Corners are soft and rounded, never sharp and never fully pill-shaped on primary controls. The booth scale is 10px (controls, inputs), 16px (cards, the guest Save button), 20px (large panels) and 999px (badges and status pills only). Round geometry (the booth body, step-number discs, swatches) is a recurring motif. The guest printer is a 22px bottom-rounded band; its slot is a 9px-tall, 2px-radius opening.
+Corners are small: 6px on buttons, fields and keys, 8px on panels, dialogs and selected rows. Strips, QR codes, the live picture and the photo boxes have square corners, because they are paper and pictures. Circles are for the start button, dots, slider knobs and colour swatches.
+
+Icons are plain line drawings with a 2px stroke and round ends. The wordmark is lowercase "piccie", drawn as outlines from Instrument Serif. Use the file, never retype it. The dark screens use the near-white version (`web/assets/piccie-wordmark.svg`); light pages such as the README use the deep red one in `docs/images/`.
 
 ## Components
 
 ### Buttons
-Tactile and plain: flat fills, no gradients, a small press.
-- **Shape:** gently rounded (10px), 52px tall, min 148px wide on the booth.
-- **Primary:** Terracotta fill, white Label type, 16px horizontal padding.
-- **Press:** `scale(0.98)` on the booth, `scale(.97)` in the studio, `translateY(1px)` plus Deep Terracotta on the guest page; transitions 150-220ms.
-- **Secondary:** ink at 6% alpha with a 12%-alpha ink hairline border and ink text.
-- **Focus:** keyboard only. Booth buttons take a 2px Terracotta outline at 2px offset (touch taps never show it); the guest Save takes a 3px Warm Ink outline.
-- **Disabled:** 40-55% opacity.
+- **Shape:** 6px corners, at least 56px high on the booth, 50px on the setup page and 44px in the designer.
+- **Primary:** white with dark lettering. Launch is 84px high.
+- **Secondary:** Control charcoal with light lettering.
+- **Quiet:** text only, for low-stakes and delete actions.
+- **Danger:** Bad Fill with white text, only to confirm a delete.
+- **Pressed:** one step darker for white, one step lighter for charcoal, in 180ms. Buttons do not shrink or move. The guest Save button is the exception and moves down 1px.
+- **Focus:** a 2px white ring, 2px away. Touch never shows it.
+- **Disabled:** faded to 45% on the booth.
 
-### Inputs / Fields
-- **Style:** Raised Paper fill (white on setup), 1px ink-alpha border, 10px radius, 52px tall, Body type.
-- **Focus:** border shifts to terracotta (55% alpha) with a 3px terracotta halo.
+### Fields
+Control charcoal, no visible border, 6px corners. On the booth the border turns white while typing. The on-screen keyboard is 288px high and covers the bottom; the page is not resized. Its Done key is Pressed charcoal, so it does not compete with the white action.
 
-### Cards / Containers
-- **Corner Style:** 16px (booth event and template cards), 22px on phone setup cards.
-- **Background:** Raised Paper on the Booth Paper ground.
-- **Shadow Strategy:** hairline border at rest; ambient shadow only on overlays and setup cards.
-- **Internal Padding:** 20px top, 24px sides and bottom.
+### Rows of choices
+Joined buttons on Control. The chosen one is Second grey with dark lettering, not white, so it does not compete with the main action. In the designer the chosen one is Pressed charcoal.
 
-### Guest Save button (signature)
-The one action on the guest page, floating over the print. Terracotta, 56px tall, min 232px wide, 16px radius, 19px bold system type, a 20px inline stroke download icon, the Floating save shadow. Hover (hover-capable devices only) darkens to #b9513f, press to Deep Terracotta with a 1px drop. Focus is a 3px Warm Ink outline at 3px offset. On iOS it becomes "Save to Photos" through the share sheet, with a muted note beneath.
+### Navigation
+The rail has the wordmark, Events, Templates, Settings, Wi-Fi, and Power at the bottom. The current item sits on Control. An amber dot marks Wi-Fi when the booth is offline.
 
-### Guest printer (signature, guest page only)
-The end of a piccie printer, shown only while the strip prints. A matte warm-white body (vertical gradient #fdfbf7 → #f9f5ef → #f3eee6) with multiplied grain, the lowercase wordmark embossed in #faf7f2 (SVG diffuse plus specular lighting from azimuth 235°, elevation 38°, with a 1.6px warm cast shadow), and a 46px recessed lip carrying the slot. The slot is a near-black inset opening with a pale 3px lower lip; a 14px warm shade falls on the paper as it exits.
+### Events and warnings
+The picked event is a Panel row. Its strip hangs from a clip on the same lit wall as the result screen, at 40% strength and fading into the ground before the list. Ended events are grey. Under the list is one status place:
+- With warnings: one box, "2 warnings. Tap to view", which opens a popup with the full list, worst first. The box turns red only for a storage fault.
+- Without warnings: one line, such as "Online on Hartley House. 45 GB free."
 
-### Developing print and motion grammar (guest page only)
-The strip feeds out of the slot at 58% scale in three stepped feeds with holds between (`cubic-bezier(.3,.7,.35,1)`, never linear tweens), revealed by a bottom-up clip. A warm haze (#cdc6bc) clears upward across the photos as they develop. The rollers release with an 8px drop, then the printer lifts away on ease-in (`cubic-bezier(.55,0,.8,.25)`, 470ms) while the strip zooms to full height on ease-out (`cubic-bezier(.2,.75,.15,1)`), and the Save button rises 16px last. The whole sequence is 2.05s from image load. It plays once per strip per phone; repeat visits, reduced motion, or any animation failure open on the finished state.
+Never stack several warning banners, and never put a strip preview on each event.
+
+### Start screen
+A white disc in a white ring, 236px across, with "Tap to snap" on one line inside. A thin ring leaves it every 3 seconds. Behind it the event's six newest strips hang on the lit wall, the newest in the largest place. Blank paper hangs in empty places. The wordmark is 68px wide at 35% opacity. There is no event name.
+
+The light breathes every 6 seconds. A tap makes it swell until the screen is white, and the live picture appears out of it.
+
+### Capture
+- Three plain boxes with square corners fill with the photos. Each photo goes into its box under the white flash; nothing flies across the screen. The coming one has a 3px white outline.
+- Three dots fill. There is no visible "Photo x of 3"; that text is only for screen readers.
+- The seconds left are in a 92px dark box in the picture's bottom right corner: 8 seconds for the first photo, 5 for the others.
+- A 6px line runs clockwise round the picture and closes when the photo is taken. It is four bars that only scale.
+- At 3, 2 and 1 the screen's edges glow, a little more each time. Then the screen flashes white.
+- The boxes must not look like a paper strip. Paper first appears on the result screen.
+
+### Result
+One layout from the last photo to the end, on the lit wall in full light. The strip hangs from a black clip on the left. Its place, the heading and the card beside it do not move.
+- **Waiting:** straight after the last flash the three photos hang on blank paper. Beside them, where the code will be, is a blank pale card (300px) with a band of light passing over it, headed "Nearly ready".
+- **Ready:** the finished strip fades in over the photos, and the code fades in on the card's place, headed "Scan to keep it". "Take another" is wall charcoal, with "Starts over in 2:00" under it.
+- **Offline:** "Your strip is saved" and a button to connect to Wi-Fi take the code's place.
+
+Do not dim the room or show a circle while the guest waits.
+
+### Guest page
+A strip in a pool of light with a clear drop shadow, and one white button, 60px high. On the first visit a matte black printer prints the strip:
+- The wordmark is raised on the printer, never pressed in. The strip comes out of a dark slot at 58% size, in three feeds with short stops.
+- A grey haze clears from the bottom up as the photos develop.
+- The strip drops 8px, the printer lifts away, the strip grows to full size, and the button rises last. It takes 2.05 seconds from when the photo has loaded.
+
+This animation is approved. Keep it as it is. Repeat visits and reduced motion open on the finished strip, and a failed animation must still show the strip and the button.
+
+### Motion on the booth
+**The Pi Motion Rule.** The booth runs on a Pi 4. Anything that moves or loops may animate only `transform` and `opacity`. Never use blur filters. Small controls may fade their colour for 180ms when tapped.
+
+**The Rest Rule.** The start screen stops all motion after 60 seconds without a tap, with the light at full (`.motion-idle`). Any new looping animation there must stop too. A spinner or the waiting card's band of light may run only while something loads.
+
+**The Reduced Motion Rule.** Reduced motion ends animations at once. The countdown number still counts; the running line, the filling dot and the edge glow do not animate.
 
 ## Do's and Don'ts
 
 ### Do:
-- **Do** use Booth Paper (#f2ebe3) as the ground and Raised Paper (#faf6f0) one step up; reserve pure white for the photo strip and text on terracotta.
-- **Do** give each screen one filled Terracotta action and keep everything else ink or paper.
-- **Do** tint every shadow and border with warm ink (`rgba(45,38,32,…)`), never neutral black.
-- **Do** self-host Outfit and track it negative (-0.01em body, -0.02em titles, -0.03em display).
-- **Do** keep touch targets at 52px or taller on the booth and 56px for the guest Save button.
-- **Do** open any motion-led surface on its finished state for reduced motion and repeat visits, and never let an animation strand the photo or the save action.
+- **Do** use charcoal #222326 as the ground on every screen and page.
+- **Do** give each screen one white action, and make the other buttons charcoal or text.
+- **Do** light the strip: light on the wall behind it and a drop shadow under it.
+- **Do** keep the start circle's centre at 512,300, with "Tap to snap" on one line inside.
+- **Do** keep main booth controls at least 56px high.
+- **Do** animate movement with `transform` and `opacity` only, and let the start screen rest after 60 seconds.
+- **Do** put all warnings behind one box, worst first.
+- **Do** render the room again if a strip on the wall has to move.
 
 ### Don't:
-- **Don't** load fonts, scripts or any external file on the guest page; its CSP allows inline style and script and `https:` images only.
-- **Don't** use Wordmark Red (#8f201c) as a button, link or text colour; it belongs to the wordmark.
-- **Don't** set the wordmark in anything but lowercase "piccie".
-- **Don't** use neutral greys or pure black for text or shadows; the only near-black is the printer slot, because it is a hole.
-- **Don't** place the strip on a white page; it must be the brightest object on screen.
+- **Don't** use near-black as the ground, or tint the ground with the event's strip colour.
+- **Don't** use green, amber or red for anything but state.
+- **Don't** put an event name on the start screen.
+- **Don't** show "Photo x of 3" or a paper strip on the capture screen.
+- **Don't** add live 3D, blur filters or endless motion to the booth.
+- **Don't** show a strip preview for every event in the list.
+- **Don't** change the guest page's print animation or remove the strip's drop shadow.
+- **Don't** load a font, script or stylesheet from another server. The guest page's policy also blocks it.

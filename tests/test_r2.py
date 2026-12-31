@@ -182,6 +182,7 @@ def test_publish_event_uploads_static_gallery(tmp_path):
     ][0]
     gallery = gallery_upload.kwargs["Body"].decode()
     assert "Sarah &amp; James" in gallery
+    assert "14 Jun 2026" in gallery
     assert (
         f"https://signed.example/{r2_event_strip_key(event, session)}?expires=604800"
         in gallery
@@ -215,7 +216,7 @@ def test_publish_named_event_uses_readable_folder_and_lists_new_strips(tmp_path)
     archive_key = r2_event_share_archive_key(event, f"{event}.secret")
     assert uploader.client.upload_file.call_args.args[2] == archive_key
     gallery = uploader.client.put_object.call_args.kwargs["Body"].decode()
-    assert "Download all strips + original photos" in gallery
+    assert "Download all strips and original photos" in gallery
     assert f"https://signed.example/{strip_key}?expires=604800" in gallery
     assert f"https://signed.example/{archive_key}?expires=604800" in gallery
 

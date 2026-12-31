@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import itertools
 import logging
 import os
 import re
@@ -47,7 +48,6 @@ from engine.composer import (
     photo_thumbnail,
     render_filtered_photo_preview_jpeg,
     render_strip_preview_jpeg,
-    strip_dimensions,
 )
 from engine.config import DATA_DIR, AppConfig, ConfigStore, R2Config
 from engine.paths import r2_named_strip_stem
@@ -868,15 +868,11 @@ def delete_event(request: Request, event_id: str) -> dict:
 
 
 def _template_response(template) -> TemplateResponse:
-    w, h = strip_dimensions(template)
     return TemplateResponse(
         id=template.id,
         name=template.name,
         description=template.description,
-        colors=template.colors,
         default=template.default,
-        strip_width=w,
-        strip_height=h,
         photo_width=template.strip_layout["photo_width"],
         photo_height=template.strip_layout["photo_height"],
         custom=template.custom,
@@ -988,8 +984,9 @@ def studio_install_template(request: Request, body: dict) -> TemplateResponse:
 
 @router.get("/studio/templates/{template_id}")
 def studio_open_template(request: Request, template_id: str) -> dict:
-    template = _studio_template(request, template_id)
-    return {**read_design(template), "created_at": _template_response(template).created_at}
+    with request.app.state.templates.lock:  # not halfway through a save
+        template = _studio_template(request, template_id)
+        return {**read_design(template), "created_at": _template_response(template).created_at}
 
 
 @router.put("/studio/templates/{template_id}", response_model=TemplateResponse)
@@ -1103,26 +1100,28 @@ def delete_session(request: Request, session_id: str) -> dict:
 
 
 @router.get("/events/{event_id}/sessions", response_model=list[SessionResponse])
-def list_event_sessions(request: Request, event_id: str) -> list[SessionResponse]:
+def list_event_sessions(request: Request, event_id: str, limit: int | None = None) -> list[SessionResponse]:
     storage = request.app.state.storage
     if not storage.get_event(event_id):
         raise HTTPException(404, "Event not found")
-    return [
+    with_strip = (
         _session_response(session)
         for session in storage.list_event_sessions(event_id)
         if (Path(session.local_path) / "strip.jpg").exists()
-    ]
+    )
+    return list(itertools.islice(with_strip, limit))
 
 
 @router.get("/sessions/{session_id}/strip")
-def get_strip(request: Request, session_id: str):
+def get_strip(request: Request, session_id: str, thumb: bool = False):
     session = request.app.state.storage.get_session(session_id)
     if not session:
         raise HTTPException(404, "Session not found")
     strip = Path(session.local_path) / "strip.jpg"
     if not strip.exists():
         raise HTTPException(404, "Strip not ready")
-    return FileResponse(strip)
+    # Small enough for the Pi to hang several on the start screen.
+    return FileResponse(photo_thumbnail(strip, 330) if thumb else strip)
 
 
 @router.post("/kiosk/heartbeat")

@@ -1,6 +1,8 @@
 # Troubleshooting
 
-Find the message you see, or the problem you have, and follow the fix.
+Find the message you see, or the problem you have, and follow the fix. If the
+main menu shows a box such as "2 warnings. Tap to view", tap it to read the
+messages. The most serious one comes first.
 
 ## Wi-Fi and setup
 
@@ -16,7 +18,7 @@ venues). Use a different network or a phone hotspot.
 Check that your phone is on the same Wi-Fi as the booth, not on mobile data. If
 scanning doesn't work, type the address shown on the booth into the browser.
 The setup code stops working once setup finishes or the booth restarts; open
-a new one from **Settings → Operator access**.
+a new one from **Settings → Access**.
 
 **"Test and save" fails for cloud storage.**
 Check the four values against [Cloudflare storage](cloudflare.md): Account ID,
@@ -33,10 +35,10 @@ API token must also include `piccie-links`.
 
 **"Guest delivery is not ready" when I press Launch.**
 Cloud storage isn't set up or can't be reached. Check Wi-Fi, then open
-**Settings → Operator access → Open on phone or computer** and select **Test
+**Settings → Access → Open on phone or computer** and select **Test
 and save** under cloud storage.
 
-**"Upload pending" or "Guest download is temporarily unavailable."**
+**"Upload pending" or "Your strip is saved. The booth is offline."**
 The booth is offline. Photos are safe on the booth and upload by themselves
 when the connection returns. Guests get no QR code in the meantime, so send them
 the event's [share link](running-an-event.md#5-share-all-the-photos) afterwards.
@@ -58,7 +60,7 @@ both connectors, then start it again.
 **I can't get out of guest mode.**
 Tap the bottom-right corner five times within two seconds, then enter your PIN.
 
-**The event says "Concluded" and Launch is greyed out.**
+**The event says "Ended" and I can't launch it.**
 Its end time passed more than 24 hours ago. Edit the event, set a later **Event
 ends**, and launch again.
 

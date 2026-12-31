@@ -152,7 +152,7 @@ interface code installs over the network. You need an SSH key on the booth.
 
 2. Paste the contents of `~/.ssh/piccie_ed25519.pub` (the `.pub` file, never
    the private key) into **SSH public key** on the setup page. To open it
-   later: **Settings → Operator access → Open on phone or computer**.
+   later: **Settings → Access → Open on phone or computer**.
 3. Tell SSH to use that key for the booth. Add this to `~/.ssh/config`, using
    your booth's IP address if `piccie.local` doesn't resolve:
 

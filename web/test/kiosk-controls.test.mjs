@@ -51,16 +51,6 @@ test("five-tap party exit unlocks before deactivating and returning", async () =
   assert.deepEqual(actions, ["unlock", "deactivate", "exit"]);
 });
 
-test("Wi-Fi keyboard fields snap to the visible bottom edge", () => {
-  const wifiInput = { classList: { contains: (name) => name === "wifi-password-anchor" } };
-  const wifiNameInput = { classList: { contains: () => false } };
-  const regularInput = { classList: { contains: () => false } };
-
-  assert.equal(osk.scrollBlockForInput(wifiInput), "end");
-  assert.equal(osk.scrollBlockForInput(wifiNameInput), "center");
-  assert.equal(osk.scrollBlockForInput(regularInput), "center");
-});
-
 test("operator PIN uses a digits-only keypad and strips physical non-digits", () => {
   const pinInput = {
     dataset: { oskLayout: "pin" },
@@ -166,16 +156,16 @@ test("settings keep the PIN on the booth and open cloud and SSH settings on a ph
   assert.doesNotMatch(settingsSource, /type=["']password["']/);
 });
 
-test("capture thumbnails use the selected filter and result QR stays compact", () => {
+test("capture thumbnails use the selected filter and the result QR code is large", () => {
   assert.match(appSource, /photoUrl\(sessionId, i\)\}\?filtered=true&t=/);
-  assert.match(cssSource, /\.qr-panel \.qr-code\s*\{[^}]*width:\s*200px;[^}]*height:\s*200px;/s);
+  assert.match(cssSource, /\.qr-panel \.qr-code[^{]*\{[^}]*width:\s*300px;[^}]*height:\s*300px;/s);
   assert.match(appSource, /session\.guest_qr_url \|\| session\.r2_strip_url/);
   assert.match(appSource, /setInterval\(check, 1000\)/);
 });
 
 test("event gallery deletes the selected strip after confirmation", () => {
   // One Delete button under the selected strip, not one per row.
-  assert.equal(adminSource.match(/class="gallery-delete"/g).length, 1);
+  assert.equal(adminSource.match(/id="gallery-delete"/g).length, 1);
   assert.match(adminSource, /<div class="gallery-strip-panel">[\s\S]*?id="gallery-delete"/);
   assert.match(adminSource, /showConfirm\(\{/);
   assert.match(adminSource, /api\.deleteSession\(sessionId\)/);

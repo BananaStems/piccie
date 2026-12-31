@@ -3,7 +3,7 @@
 A template is the design around the three photos: colours, text, images and
 shapes. Piccie comes with two:
 
-- **Classic**: warm cream with gold accents.
+- **Classic**: white with plain black serif lettering.
 - **Love**: white with burgundy serif and script lettering.
 
 You can design your own on your phone with **Template Studio**.

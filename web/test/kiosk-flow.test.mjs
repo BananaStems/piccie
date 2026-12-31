@@ -21,9 +21,9 @@ function element() {
   const listeners = {};
   const found = {};
   const el = {
-    dataset: {}, style: { setProperty() {}, removeProperty() {} }, innerHTML: "", value: "",
+    dataset: {}, style: { setProperty() {} }, innerHTML: "", value: "",
     classList: {
-      add: (name) => classes.add(name), remove: (name) => classes.delete(name), contains: (name) => classes.has(name),
+      add: (name) => classes.add(name), remove: (...names) => names.forEach((name) => classes.delete(name)), contains: (name) => classes.has(name),
       toggle: (name, on = !classes.has(name)) => (on ? classes.add(name) : classes.delete(name)),
     },
     querySelector: (selector) => (found[selector] ||= element()),
@@ -31,7 +31,8 @@ function element() {
     addEventListener: (type, listener) => { listeners[type] = listener; },
     fire: (type, event = {}) => (el[`on${type}`] || listeners[type])({ preventDefault() {}, target: el, currentTarget: el, ...event }),
     click: () => el.fire("click"), append() {}, appendChild(child) { child.shown = true; }, remove() { el.shown = false; },
-    setAttribute() {}, removeAttribute() {}, focus() {}, scrollIntoView() {}, getTotalLength: () => 100,
+    setAttribute() {}, removeAttribute() {}, focus() {}, scrollIntoView() {}, isConnected: true,
+    decode: async () => {}, replaceWith() {},
   };
   return el;
 }
@@ -74,6 +75,7 @@ beforeEach(() => {
       if (pin !== "1234") throw new Error("Incorrect PIN");
       return { token: "t" };
     },
+    "GET /events/e1/sessions": () => [],
     "POST /events/e1/sessions": () => ({ id: "s1" }),
     "POST /sessions/s1/finalize": () => STRIP,
     "GET /sessions/s1": () => STRIP,
@@ -84,10 +86,8 @@ beforeEach(() => {
     querySelector: (selector) => (selector === ".operator-pin-overlay" ? pinPad() : null),
     createElement: () => created[created.push(element()) - 1],
   };
-  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
-  globalThis.requestAnimationFrame = (draw) => setImmediate(draw, 1e9); // every countdown ends at once
   globalThis.setTimeout = (run, ms) => (ms === 60_000 ? void minuteTimers.push(run) : setImmediate(run));
-  globalThis.cancelAnimationFrame = globalThis.clearTimeout = clearImmediate;
+  globalThis.clearTimeout = clearImmediate;
   globalThis.setInterval = (run) => { intervals.add(run); return run; };
   globalThis.clearInterval = (run) => intervals.delete(run);
   globalThis.fetch = async (url, { method = "GET", body } = {}) => {
@@ -109,6 +109,15 @@ test("a wrong PIN keeps the booth locked", async () => {
   assert.match(page("app").innerHTML, /id="event-grid"/);
 });
 
+test("the start screen hangs the event's newest strips and keeps blank paper in the other places", async () => {
+  const places = [element(), element()];
+  document.querySelectorAll = (selector) => (selector === ".room-prints > div" ? places : []);
+  engine["GET /events/e1/sessions?limit=2"] = () => [STRIP];
+  await bootKiosk({ guestMode: true });
+  assert.match(places[0].innerHTML, /src="\/strip\.jpg\?thumb=1"/);
+  assert.ok(!places[1].innerHTML);
+});
+
 test("a guest session retakes the failed photo, builds one strip and shows its QR code", async () => {
   await bootKiosk({ guestMode: true });
   engine["POST /sessions/s1/capture/2"] = () => { throw new Error("Camera stalled"); };
@@ -116,6 +125,7 @@ test("a guest session retakes the failed photo, builds one strip and shows its Q
   page("party-tap").fire("click");
   await settle();
   assert.match(page("capture-error").innerHTML, /Camera stalled/);
+  assert.ok(!page("flash-overlay").classList.contains("is-active"));
 
   delete engine["POST /sessions/s1/capture/2"];
   page("live-preview").src = "frozen";
@@ -156,7 +166,6 @@ test("a failed photo can be abandoned, by hand or by walking away", async () => 
     abandon();
     await settle();
     assert.match(page("app").innerHTML, /party-tap/);
-    assert.equal(page("booth-frame").classList.contains("capture-active"), false);
   }
 });
 
@@ -191,8 +200,23 @@ for (const [step, photosTaken, fails] of [
     await settle();
     assert.match(page("app").innerHTML, /id="event-grid"/);
     assert.equal(calls.includes("POST /sessions/s1/finalize"), photosTaken);
+    for (const white of ["is-active", "is-flood"]) assert.ok(!page("flash-overlay").classList.contains(white));
   });
 }
+
+test("a strip that cannot be built leaves the screen after a minute", async () => {
+  await bootKiosk({ guestMode: true });
+  engine["POST /sessions/s1/finalize"] = () => { throw new Error("Card full"); };
+  page("party-tap").fire("click");
+  await settle();
+  assert.match(page("app").innerHTML, /Card full/);
+  page("finalize-retry").fire("click");
+  tick(60);
+  assert.match(page("app").innerHTML, /Nearly ready/);
+  await settle();
+  tick(60);
+  assert.match(page("app").innerHTML, /party-tap/);
+});
 
 test("a PIN pad left open on the start screen closes by itself", async () => {
   await bootKiosk({ guestMode: true });
@@ -242,7 +266,7 @@ test("the menu is covered while a launch is checked, and a failure is shown on t
   let fail;
   const messages = [];
   renderAdminScreen({
-    app, state: { events: [], templates: [] }, render() {}, escapeHtml: String, formatDate: String,
+    app, state: { events: [], templates: [], latestStrips: {} }, render() {}, escapeHtml: String, formatDate: String,
     api: { getEvent: async () => EVENT },
     enterParty: () => new Promise((_, reject) => { fail = reject; }),
     showConfirm: async ({ message }) => messages.push(message),
@@ -286,16 +310,23 @@ test("clearing photos keeps unsaved edits on the event form", async () => {
   assert.equal(page("clear-photos").textContent, "Clear photos (0)");
 });
 
-test("the menu names a repaired event list, and a storage fault does not ask to delete events", async () => {
+test("the menu counts its warnings in one box that opens them, and a storage fault does not ask to delete events", async () => {
   const { renderAdminScreen } = await import("../js/screens/admin.js");
+  let popup;
   const menu = (status) => {
     renderAdminScreen({
-      app: page("app"), state: { status, events: [], templates: [] }, render() {}, escapeHtml: String, formatDate: String,
+      app: page("app"), state: { status, events: [], templates: [], latestStrips: {} }, render() {}, escapeHtml: String, formatDate: String,
+      showConfirm: (options) => { popup = options; },
     });
+    page("warnings-btn").fire("click");
     return page("app").innerHTML;
   };
-  assert.match(menu({ event_list_repaired: true, disk_low: true }), /has been repaired[^]*Storage low/);
-  assert.doesNotMatch(menu({ data_degraded: true, disk_low: true }), /repaired|Storage low/);
+  const status = { wifi_ssid: "Venue", event_list_repaired: true, disk_low: true };
+  assert.match(menu(status), /2 warnings\. Tap to view/);
+  assert.match(popup.items.join(), /has been repaired.*Storage low/);
+  assert.match(menu({ wifi_ssid: "Venue", data_degraded: true, disk_low: true }), /is-critical.*1 warning\. Tap to view/);
+  assert.match(popup.items.join(), /^Storage fault/);
+  assert.doesNotMatch(menu({ wifi_ssid: "Venue" }), /warning/);
 });
 
 test("the gallery shows no QR code for a link that no longer works", async () => {

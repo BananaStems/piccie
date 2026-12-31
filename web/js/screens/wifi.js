@@ -1,36 +1,37 @@
-export function renderWifiScreen({ app, state, api, escapeHtml, closeOnScreenKeyboard, returnFromWifi }) {
+export const BACK_ICON = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"/></svg>';
+const PLUS_ICON = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+
+// The network list, also used by first setup.
+export function networkRows(networks, hiddenId, escapeHtml) {
+  const weak = (on) => (on ? "" : ' class="weak"');
+  return `${networks.map((network, index) => `
+    <button class="network" type="button" data-network="${index}">
+      <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" role="img" aria-label="Signal ${network.signal ?? "unknown"}">
+        <path${weak(network.signal == null || network.signal >= 70)} d="M2.5 9.5a14 14 0 0 1 19 0"/><path${weak(network.signal == null || network.signal >= 40)} d="M5.8 13.2a9 9 0 0 1 12.4 0"/><path d="M9.1 16.8a4.2 4.2 0 0 1 5.8 0"/><path d="M12 20h.01"/>
+      </svg>
+      <span>${escapeHtml(network.ssid)}</span>
+      ${network.connected ? "<em>Connected</em>" : ""}
+    </button>`).join("")}
+    <button class="network" type="button" id="${hiddenId}">${PLUS_ICON}<span>Join a hidden network</span></button>`;
+}
+
+export function renderWifiScreen({ app, state, api, escapeHtml, closeOnScreenKeyboard, returnFromWifi, showRail }) {
   const loadNetworks = async () => {
     const listEl = document.getElementById("wifi-list");
     if (!listEl) return;
     listEl.innerHTML = `<div class="spinner"></div>`;
+    state.status = await api.status().catch(() => state.status);
+    if (document.getElementById("wifi-list") !== listEl) return;
+    document.getElementById("wifi-note").innerHTML = noteMarkup();
+    showRail();
     try {
       state.wifiNetworks = await api.listWifiNetworks();
-      if (state.wifiNetworks.length === 0) {
-        listEl.innerHTML = `<p class="subtitle">No visible networks found</p>`;
-      } else {
-        listEl.innerHTML = state.wifiNetworks
-          .map(
-            (network, index) => `
-            <button class="wifi-item" type="button" data-idx="${index}">
-              <span>
-                <strong>${escapeHtml(network.ssid)}</strong>
-                ${network.connected ? '<span class="wifi-badge">Connected</span>' : ""}
-              </span>
-              ${network.signal != null ? `<span class="wifi-signal">${network.signal}%</span>` : ""}
-            </button>`,
-          )
-          .join("");
-      }
-      listEl.insertAdjacentHTML(
-        "beforeend",
-        `<button class="wifi-item" type="button" id="wifi-hidden-network"><span><strong>Join a hidden network</strong></span></button>`,
-      );
-      listEl.querySelectorAll(".wifi-item").forEach((item) => {
-        if (item.id !== "wifi-hidden-network") {
-          item.onclick = () => showConnect(state.wifiNetworks[Number(item.dataset.idx)]?.ssid);
-        }
+      listEl.innerHTML = `${state.wifiNetworks.length ? "" : `<p class="quiet">No visible networks found</p>`}${networkRows(state.wifiNetworks, "wifi-hidden-network", escapeHtml)}`;
+      listEl.querySelectorAll("[data-network]").forEach((item) => {
+        item.onclick = () => showConnect(state.wifiNetworks[Number(item.dataset.network)]?.ssid);
       });
       document.getElementById("wifi-hidden-network").onclick = () => showConnect("", true);
+      markChosen();
     } catch (error) {
       listEl.innerHTML = `<p class="error-text">${escapeHtml(error.message)}</p>`;
     }
@@ -40,8 +41,14 @@ export function renderWifiScreen({ app, state, api, escapeHtml, closeOnScreenKey
     state.wifiSelected = null;
     const panel = document.getElementById("wifi-connect");
     if (panel) panel.hidden = true;
+    document.getElementById("wifi-note").hidden = false;
+    markChosen();
     closeOnScreenKeyboard();
   };
+
+  const markChosen = () => document.getElementById("wifi-list")?.querySelectorAll("[data-network]").forEach((item) => {
+    item.classList.toggle("is-chosen", state.wifiSelected === state.wifiNetworks[Number(item.dataset.network)]?.ssid);
+  });
 
   const showConnect = (ssid, hidden = false) => {
     if (!ssid && !hidden) return;
@@ -64,6 +71,8 @@ export function renderWifiScreen({ app, state, api, escapeHtml, closeOnScreenKey
     document.getElementById("wifi-pw-toggle").textContent = "Show";
     document.getElementById("wifi-connect-btn").disabled = false;
     panel.hidden = false;
+    document.getElementById("wifi-note").hidden = true;
+    markChosen();
     (hidden ? hiddenInput : password).focus();
   };
 
@@ -82,61 +91,65 @@ export function renderWifiScreen({ app, state, api, escapeHtml, closeOnScreenKey
     try {
       const result = await api.connectWifi(ssid, password || null, state.wifiHidden);
       state.status = await api.status();
+      showRail();
       message.className = result.warning ? "wifi-msg error" : "wifi-msg success";
       message.textContent = result.warning
         ? `Connected to ${ssid}, but guest delivery is unavailable: ${result.warning}`
         : `Connected to ${ssid}. Guest delivery verified.`;
       if (result.warning) {
         button.disabled = false;
+        loadNetworks();
       } else {
         setTimeout(() => {
-          returnFromWifi();
+          if (message.isConnected) returnFromWifi();
         }, 900);
       }
     } catch (error) {
       message.className = "wifi-msg error";
       message.textContent = error.message;
       button.disabled = false;
-      document.getElementById("wifi-pw").focus();
-      document.getElementById("wifi-pw").select();
     }
   };
 
+  const noteMarkup = () => {
+    const { wifi_ssid: current, r2_reachable: online } = state.status || {};
+    return `<h2>${current ? escapeHtml(current) : "Not connected"}</h2>
+      <p>${!current
+        ? "Choose a network. Guests can download their photos only while the booth is online."
+        : online === false
+          ? "Connected, but guest downloads are not working. Check that this network has internet."
+          : "Connected. Guests can download their photos."}</p>`;
+  };
   app.innerHTML = `
-    <div class="screen admin-page wifi-screen has-bottom-bar">
-      <div class="admin-topbar">
-        <h2 class="admin-section-title">Wi-Fi</h2>
-      </div>
-      <div class="wifi-list drag-scroll" id="wifi-list"><div class="spinner"></div></div>
-      <div class="wifi-connect" id="wifi-connect" hidden>
-        <div class="form-group">
-          <label>Network <span id="wifi-ssid-label"></span>
-            <input class="wifi-keyboard-anchor" id="wifi-hidden-ssid" type="text"
-              inputmode="none" autocomplete="off" placeholder="Hidden network name" hidden />
-          </label>
+    <div class="screen wifi-screen">
+      <header class="screen-head">
+        ${state.wifiReturnView ? `<button class="icon-btn" type="button" id="wifi-back" aria-label="Back to the photo strip">${BACK_ICON}</button>` : ""}
+        <h1>Wi-Fi</h1>
+        <button class="btn btn-secondary push" type="button" id="wifi-refresh">Refresh</button>
+      </header>
+      <div class="wifi-body">
+        <div class="network-list drag-scroll" id="wifi-list"><div class="spinner"></div></div>
+        <div class="wifi-note" id="wifi-note">${noteMarkup()}</div>
+        <div class="wifi-connect" id="wifi-connect" hidden>
+          <h2 id="wifi-ssid-label"></h2>
+          <input id="wifi-hidden-ssid" type="text" aria-label="Network name"
+            inputmode="none" autocomplete="off" placeholder="Hidden network name" hidden />
           <div class="password-field">
-            <input class="wifi-keyboard-anchor wifi-password-anchor masked-secret" id="wifi-pw" type="text"
+            <input class="masked-secret" id="wifi-pw" type="text"
               inputmode="none" autocomplete="off" autocapitalize="none" spellcheck="false"
-              data-1p-ignore="true" data-lpignore="true" />
+              data-1p-ignore="true" data-lpignore="true" placeholder="Password" aria-label="Wi-Fi password" />
             <button class="btn btn-secondary password-toggle" type="button" id="wifi-pw-toggle">Show</button>
           </div>
-        </div>
-        <p id="wifi-msg" class="wifi-msg"></p>
-        <div class="form-actions">
-          <button class="btn" type="button" id="wifi-connect-btn">Connect</button>
-          <button class="btn btn-secondary" type="button" id="wifi-cancel-btn">Cancel</button>
+          <div class="form-actions">
+            <button class="btn btn-secondary" type="button" id="wifi-cancel-btn">Cancel</button>
+            <button class="btn" type="button" id="wifi-connect-btn">Connect</button>
+          </div>
+          <p id="wifi-msg" class="wifi-msg" role="status"></p>
         </div>
       </div>
-      <div class="wifi-keyboard-spacer" aria-hidden="true"></div>
-      <nav class="bottom-bar" aria-label="Wi-Fi actions">
-        <button class="btn btn-secondary" type="button" id="wifi-back">Back</button>
-        <button class="btn btn-secondary" type="button" id="wifi-refresh">Refresh</button>
-      </nav>
     </div>`;
 
-  document.getElementById("wifi-back").onclick = () => {
-    returnFromWifi();
-  };
+  document.getElementById("wifi-back")?.addEventListener("click", returnFromWifi);
   document.getElementById("wifi-refresh").onclick = loadNetworks;
   document.getElementById("wifi-cancel-btn").onclick = hideConnect;
   document.getElementById("wifi-connect-btn").onclick = connect;

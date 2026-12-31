@@ -60,7 +60,7 @@ distance. A domain costs a few dollars a year.
    as `photos.example.com`). Wait until it shows **Active**.
 3. **Make sure the token covers `piccie-links`.** If you made the token before
    this bucket existed, edit it and add the bucket.
-4. **Tell the booth.** Open **Settings → Operator access → Open on phone or
+4. **Tell the booth.** Open **Settings → Access → Open on phone or
    computer**, enter the domain and `piccie-links` under **Custom domain**, and
    select **Test and save**.
 

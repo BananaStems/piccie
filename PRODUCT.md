@@ -33,10 +33,10 @@ A self-built, self-hosted booth with rental-booth polish: one flashed image, pho
 
 ## Brand Commitments
 
-- Name always lowercase "piccie" in the wordmark (`web/assets/piccie-wordmark.svg`, deep red `#8f201c`).
-- Booth UI world: warm paper grounds (`#f2ebe3`, `#faf6f0`), terracotta accent `#c45c4a`, Outfit UI face, dark warm ink `#2d2926`.
+- Name always lowercase "piccie" in the wordmark (`web/assets/piccie-wordmark.svg`, near-white for the dark screens; `docs/images/piccie-wordmark.svg` is the deep red `#8f201c` version for light pages such as the README).
+- UI world, chosen by the owner on 2026-12-31: "After hours". Charcoal walls (`#222326`, not near-black), light only on the photo strips and on the one white action per screen, Schibsted Grotesk. The guest start screen is a white circle in a ring with "Tap to snap" inside it, in front of a softly lit wall where the event's six newest strips hang from clips. Strips cast a drop shadow. The wall is a set of flat pictures (`web/assets/room-wall.jpg`, `room-front.png`, `room-strip.jpg`) rendered once from a 3D scene; nothing is 3D on the booth. See `DESIGN.md`.
 - Tagline: "Make the booth & the memories".
-- The booth hardware is presented as a round, matte, warm-white object with a soft light ring (`docs/images/piccie-hero.jpg`).
+- The booth's body is black; the screens are dark to match it. `docs/images/piccie-hero.jpg` and `piccie-social-preview.jpg` still show an earlier warm-white booth.
 
 ## Evidence on Hand
 
